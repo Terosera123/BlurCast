@@ -43,7 +43,6 @@ public sealed class StreamWindowViewModel : ObservableObject
         settings.Changed += OnSettingsChanged;
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         _timer.Tick += (_, _) => UpdateMetrics();
-        _timer.Start();
     }
 
     public bool IsAttached
@@ -52,6 +51,15 @@ public sealed class StreamWindowViewModel : ObservableObject
         set
         {
             if (!SetProperty(ref _attached, value)) return;
+            if (value)
+            {
+                UpdateMetrics();
+                _timer.Start();
+            }
+            else
+            {
+                _timer.Stop();
+            }
             OnPropertyChanged(nameof(IsLive));
             OnPropertyChanged(nameof(IsReady));
             OnPropertyChanged(nameof(IsOverlayVisible));

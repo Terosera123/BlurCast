@@ -21,6 +21,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         DataContext = viewModel;
         Loaded += OnLoaded;
+        IsVisibleChanged += (_, _) => _viewModel.SetPanelActive(IsVisible);
         Closing += OnClosing;
         LocationChanged += OnGeometryChanged;
         SizeChanged += OnGeometryChanged;

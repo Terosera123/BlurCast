@@ -157,15 +157,6 @@
                                     <Grid Grid.Column="1" Width="148" Height="148" VerticalAlignment="Center">
                                         <Ellipse Stroke="#252B3D" StrokeThickness="12" />
                                         <Ellipse Stroke="{Binding AccentBrush}" StrokeThickness="2.5" Opacity="0.9">
-                                            <Ellipse.Triggers>
-                                                <EventTrigger RoutedEvent="Loaded">
-                                                    <BeginStoryboard>
-                                                        <Storyboard RepeatBehavior="Forever" AutoReverse="True">
-                                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" From="0.9" To="0.35" Duration="0:0:2.2" />
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </EventTrigger>
-                                            </Ellipse.Triggers>
                                         </Ellipse>
                                         <Ellipse Width="110" Height="110" Fill="#0C0F18" Stroke="#242A3A" StrokeThickness="1" />
                                         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">

@@ -1097,6 +1097,12 @@ public sealed class MainViewModel : ObservableObject
 
     private static SolidColorBrush MakeBrush(byte r, byte g, byte b) => Freeze(Color.FromRgb(r, g, b));
 
+    public void SetPanelActive(bool active)
+    {
+        if (active) _metricsTimer.Start();
+        else _metricsTimer.Stop();
+    }
+
     public void Shutdown()
     {
         _metricsTimer.Stop();
@@ -1114,6 +1120,7 @@ public sealed class MainViewModel : ObservableObject
         _discord.ShareConfirmedChanged -= OnDiscordShareChanged;
     }
 }
+
 
 
 
