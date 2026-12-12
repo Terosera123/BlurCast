@@ -79,16 +79,15 @@ public sealed class StreamWindowController : IDisposable
         var hwnd = new WindowInteropHelper(window).Handle;
         if (hwnd == IntPtr.Zero) return;
 
-        // WPF coordinates are DIPs and convert correctly for per-monitor DPI. The earlier
-        // Win32 SetWindowPos used physical coordinates together with DIP-computed monitor
-        // bounds; that placed the large window inside the second monitor, where the operator
-        // could see it. Compute the far-right edge of the virtual desktop in WPF coordinates
-        // instead and leave only a 2-DIP sliver visible. The rest is outside every monitor.
-        var right = SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth;
-        var top = SystemParameters.VirtualScreenTop;
-        window.WindowStartupLocation = WindowStartupLocation.Manual;
-        window.Left = right - 2;
-        window.Top = top;
+        // Use physical virtual-screen metrics + Win32 positioning. WPF Window.Left and
+        // MonitorService bounds are in different DPI spaces; mixing them placed the window
+        // inside the second monitor. GetSystemMetrics returns physical pixels for this
+        // PerMonitorV2 process, and SetWindowPos expects physical pixels.
+        var x = NativeMethods.GetSystemMetrics(NativeMethods.SM_XVIRTUALSCREEN) +
+                NativeMethods.GetSystemMetrics(NativeMethods.SM_CXVIRTUALSCREEN) - 2;
+        var y = NativeMethods.GetSystemMetrics(NativeMethods.SM_YVIRTUALSCREEN);
+        NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0,
+            NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
         TaskbarHelper.RemoveTab(hwnd);
     }
 
@@ -106,3 +105,5 @@ public sealed class StreamWindowController : IDisposable
         }
     }
 }
+
+
