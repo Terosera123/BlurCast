@@ -67,10 +67,7 @@ public sealed class MainViewModel : ObservableObject
     private int _blurIntensity;
     private bool _blurEnabled;
     private bool _captureCursor;
-    private bool _autoPark;
     private bool _autoRetry;
-    private bool _showOverlay;
-    private bool _startMinimized;
 
     public MainViewModel(
         SettingsService settings,
@@ -92,10 +89,7 @@ public sealed class MainViewModel : ObservableObject
         _blurEnabled = s.BlurEnabled;
         _blurIntensity = s.BlurIntensity;
         _captureCursor = s.CaptureCursor;
-        _autoPark = s.AutoParkStreamWindow;
         _autoRetry = s.AutoRetryCapture;
-        _showOverlay = s.ShowStreamOverlay;
-        _startMinimized = s.StartMinimized;
         _hotkeyBlur = s.ToggleBlurKey;
         _hotkeyStream = s.ToggleStreamKey;
         _hotkeyMax = s.MaxBlurKey;
@@ -127,7 +121,7 @@ public sealed class MainViewModel : ObservableObject
         MaxBlurCommand = new RelayCommand(() => _power.ApplyMaxBlur());
         RetryCommand = new AsyncRelayCommand(RetryAsync, () => CanRetry);
         ToggleStreamCommand = new AsyncRelayCommand(ToggleStreamAsync);
-        ShowStreamWindowCommand = new RelayCommand(() => _streams.Show(true));
+        ShowStreamWindowCommand = new RelayCommand(() => _streams.PrepareForDiscord());
         OpenDiscordCommand = new RelayCommand(OpenDiscord);
         ResetHotkeysCommand = new RelayCommand(ResetHotkeys);
         OpenLogsCommand = new RelayCommand(OpenLogs);
@@ -144,7 +138,6 @@ public sealed class MainViewModel : ObservableObject
         _settings.Changed += OnSettingsChanged;
         _settings.Saved += OnSettingsSaved;
         _hotkeys.HotkeyPressed += OnHotkeyPressed;
-        _streams.ClosedByUser += OnStreamWindowClosed;
         AppLog.EntryAdded += OnLogEntry;
         _discord.ShareConfirmedChanged += OnDiscordShareChanged;
 
@@ -296,16 +289,6 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    public bool AutoPark
-    {
-        get => _autoPark;
-        set
-        {
-            if (!SetProperty(ref _autoPark, value)) return;
-            _settings.Update(s => s.AutoParkStreamWindow = value);
-        }
-    }
-
     public bool AutoRetry
     {
         get => _autoRetry;
@@ -316,37 +299,30 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    public bool StreamAlwaysOnTop
+    public bool LaunchAtStartup
     {
-        get => _settings.Current.StreamAlwaysOnTop;
+        get => _settings.Current.LaunchAtStartup;
         set
         {
-            _settings.Update(s => s.StreamAlwaysOnTop = value);
+            if (_settings.Current.LaunchAtStartup == value) return;
+            _settings.Update(s => s.LaunchAtStartup = value);
+            StartupService.SetEnabled(value);
             OnPropertyChanged();
-            ShowToast(value ? "Stream Window will stay on top." : "Stream Window normal z-order.");
+            ShowToast(value ? "BlurCast will start hidden with Windows." : "Windows startup entry removed.");
         }
     }
 
-    public bool ShowOverlay
+    public bool AutoStartOnDiscordShare
     {
-        get => _showOverlay;
+        get => _settings.Current.AutoStartOnDiscordShare;
         set
         {
-            if (!SetProperty(ref _showOverlay, value)) return;
-            _settings.Update(s => s.ShowStreamOverlay = value);
+            if (_settings.Current.AutoStartOnDiscordShare == value) return;
+            _settings.Update(s => s.AutoStartOnDiscordShare = value);
+            OnPropertyChanged();
+            ShowToast(value ? "Capture will auto-start when a Discord share is detected." : "Discord share auto-start disabled.");
         }
     }
-
-    public bool StartMinimized
-    {
-        get => _startMinimized;
-        set
-        {
-            if (!SetProperty(ref _startMinimized, value)) return;
-            _settings.Update(s => s.StartMinimized = value);
-        }
-    }
-
     public bool DiscordShareConfirmed
     {
         get => _discordShareConfirmed;
@@ -636,18 +612,7 @@ public sealed class MainViewModel : ObservableObject
             return;
         }
 
-        _streams.Show(activate: false);
-        if (AutoPark)
-        {
-            if (!_streams.ParkAwayFrom(monitor))
-            {
-                ShowToast("No second monitor: the Stream Window may appear inside its own capture.");
-            }
-        }
-        else if (_streams.IsOnMonitor(monitor))
-        {
-            ShowToast("Stream Window is on the captured display; recursive mirroring may appear.");
-        }
+        _streams.PrepareForDiscord();
 
         _settings.Update(s => s.SelectedMonitorDevice = monitor.DeviceName);
         var ok = await _power.StartAsync(monitor);
@@ -672,8 +637,7 @@ public sealed class MainViewModel : ObservableObject
         var monitor = SelectedMonitor;
         if (monitor is null) return;
         ShowToast("Applying capture settings…");
-        _streams.Show(activate: false);
-        if (AutoPark) _streams.ParkAwayFrom(monitor);
+        _streams.PrepareForDiscord();
         await _power.StartAsync(monitor);
     }
 
@@ -681,7 +645,7 @@ public sealed class MainViewModel : ObservableObject
 
     private async Task RetryAsync()
     {
-        _streams.Show(activate: false);
+        _streams.PrepareForDiscord();
         var ok = await _power.RetryAsync();
         if (!ok) ShowToast(_power.LastError ?? "Retry failed.");
     }
@@ -801,7 +765,6 @@ public sealed class MainViewModel : ObservableObject
             HasError = true;
             IsError = true;
             ShowToast("Capture error: " + e.Message);
-            if (!_streams.IsVisible) _streams.Show(activate: false);
         });
     }
 
@@ -838,12 +801,10 @@ public sealed class MainViewModel : ObservableObject
             OnPropertyChanged(nameof(BlurIntensityText));
             _captureCursor = settings.CaptureCursor;
             OnPropertyChanged(nameof(CaptureCursor));
-            _autoPark = settings.AutoParkStreamWindow;
-            OnPropertyChanged(nameof(AutoPark));
-            _autoRetry = settings.AutoRetryCapture;
+                _autoRetry = settings.AutoRetryCapture;
             OnPropertyChanged(nameof(AutoRetry));
-            _showOverlay = settings.ShowStreamOverlay;
-            OnPropertyChanged(nameof(ShowOverlay));
+            OnPropertyChanged(nameof(LaunchAtStartup));
+            OnPropertyChanged(nameof(AutoStartOnDiscordShare));
             _hotkeyBlur = settings.ToggleBlurKey;
             _hotkeyStream = settings.ToggleStreamKey;
             _hotkeyMax = settings.MaxBlurKey;
@@ -869,15 +830,6 @@ public sealed class MainViewModel : ObservableObject
             _discordShareConfirmed = confirmed;
             OnPropertyChanged(nameof(DiscordShareConfirmed));
             DiscordStatus = confirmed ? "Window share confirmed by you" : "Not confirmed";
-        });
-    }
-
-    private void OnStreamWindowClosed(object? sender, EventArgs e)
-    {
-        _dispatcher.BeginInvoke(() =>
-        {
-            ShowToast("Stream Window closed. Capture stopped to release resources.");
-            if (!_dispatcher.HasShutdownStarted) Application.Current.MainWindow?.Show();
         });
     }
 
@@ -1064,6 +1016,12 @@ public sealed class MainViewModel : ObservableObject
 
     private static SolidColorBrush MakeBrush(byte r, byte g, byte b) => Freeze(Color.FromRgb(r, g, b));
 
+    public void OnExternalSettingsChanged()
+    {
+        OnPropertyChanged(nameof(LaunchAtStartup));
+        OnPropertyChanged(nameof(AutoStartOnDiscordShare));
+    }
+
     public void Shutdown()
     {
         _metricsTimer.Stop();
@@ -1076,11 +1034,15 @@ public sealed class MainViewModel : ObservableObject
         _settings.Changed -= OnSettingsChanged;
         _settings.Saved -= OnSettingsSaved;
         _hotkeys.HotkeyPressed -= OnHotkeyPressed;
-        _streams.ClosedByUser -= OnStreamWindowClosed;
         AppLog.EntryAdded -= OnLogEntry;
         _discord.ShareConfirmedChanged -= OnDiscordShareChanged;
     }
 }
+
+
+
+
+
 
 
 

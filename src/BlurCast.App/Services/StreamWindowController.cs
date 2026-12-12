@@ -1,206 +1,115 @@
 using System.Windows;
 using System.Windows.Interop;
-using System.Windows.Threading;
+using Microsoft.Win32;
 using BlurCast.Core.Interop;
 using BlurCast.Core.Models;
 using BlurCast.Core.Services;
 
 namespace BlurCast.App.Services;
 
-/// <summary>Owns the independent Stream Window, its placement and its saved geometry.</summary>
+/// <summary>
+/// Owns the Stream Window that Discord uses as a window-capture source. The window is kept
+/// visible to DWM/WGC (Discord's picker needs a normal top-level window) but only a 1-pixel
+/// sliver is on-screen, so the operator never sees the demo window.
+/// </summary>
 public sealed class StreamWindowController : IDisposable
 {
     private readonly PowerManager _power;
     private readonly SettingsService _settings;
-    private readonly DispatcherTimer _saveTimer;
+    private readonly System.Windows.Threading.DispatcherTimer _parkTimer;
     private Views.StreamWindow? _window;
     private bool _disposed;
-    private bool _suppressGeometrySave;
 
     public StreamWindowController(PowerManager power, SettingsService settings)
     {
         _power = power;
         _settings = settings;
-        _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
-        _saveTimer.Tick += (_, _) => SaveGeometryNow();
+        _parkTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(1)
+        };
+        _parkTimer.Tick += (_, _) =>
+        {
+            if (_window is { IsVisible: true } window) ParkAtScreenEdge(window);
+        };
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
     }
-
-    public event EventHandler? ClosedByUser;
 
     public bool IsVisible => _window?.IsVisible == true;
 
     public Views.StreamWindow EnsureWindow()
     {
         if (_window is not null) return _window;
-
-        _window = new Views.StreamWindow(_power, _settings);
-        var w = _settings.Current.Windows;
-        if (w.StreamWidth is >= 320 and <= 7680) _window.Width = w.StreamWidth;
-        if (w.StreamHeight is >= 200 and <= 4320) _window.Height = w.StreamHeight;
-        if (w.StreamLeft is { } left && w.StreamTop is { } top)
+        _window = new Views.StreamWindow(_power, _settings)
         {
-            _window.WindowStartupLocation = WindowStartupLocation.Manual;
-            _window.Left = left;
-            _window.Top = top;
-        }
+            ShowActivated = false,
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -20000,
+            Top = -20000
+        };
         _window.Loaded += OnWindowLoaded;
-        _window.LocationChanged += OnGeometryChanged;
-        _window.SizeChanged += OnGeometryChanged;
-        _window.ClosedByUser += OnClosedByUser;
         return _window;
     }
 
-    public void Show(bool activate = true)
+    /// <summary>Creates/shows the captureable window at the screen edge. Safe to call repeatedly.</summary>
+    public void PrepareForDiscord()
     {
         if (_disposed) return;
         var window = EnsureWindow();
         if (!window.IsVisible)
         {
             window.Show();
-            if (activate) window.Activate();
         }
-        else if (activate)
-        {
-            window.Activate();
-        }
-    }
-
-    public void Hide()
-    {
-        _window?.Hide();
+        ParkAtScreenEdge(window);
+        _parkTimer.Start();
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd != IntPtr.Zero) TaskbarHelper.RemoveTab(hwnd);
     }
 
     private void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
+        if (_window is not null) ParkAtScreenEdge(_window);
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
         if (_window is null) return;
-        var w = _settings.Current.Windows;
-        if (w.StreamLeft is null || w.StreamTop is null)
-            CenterOnMonitor(ChooseInitialMonitor());
-        SaveGeometryNow();
+        _window.Dispatcher.BeginInvoke(() => ParkAtScreenEdge(_window));
     }
 
-    /// <summary>
-    /// Keeps the Stream Window off the captured monitor when another monitor exists, avoiding a
-    /// recursive mirror of the stream inside the source desktop. Windows offers no public API to
-    /// exclude an arbitrary capturable window from monitor capture, so placement is the mitigation.
-    /// </summary>
-    public bool ParkAwayFrom(MonitorDescriptor captureMonitor)
-    {
-        Show(activate: false);
-        var window = _window;
-        if (window is null) return false;
-        var hwnd = new WindowInteropHelper(window).Handle;
-        if (hwnd == IntPtr.Zero) return false;
-
-        var current = MonitorService.FromWindow(hwnd);
-        if (current is null || current.Handle != captureMonitor.Handle) return true;
-
-        var monitors = MonitorService.Enumerate();
-        var target = monitors.FirstOrDefault(m => m.Handle != captureMonitor.Handle);
-        if (target is null)
-        {
-            AppLog.Warn("Stream Window is on the captured display and no second monitor is available; recursive mirroring is unavoidable.");
-            return false;
-        }
-
-        MoveToMonitor(window, target);
-        AppLog.Info($"Stream Window parked on {target.DeviceName} to avoid self-capture.");
-        return true;
-    }
-
-    public bool IsOnMonitor(MonitorDescriptor monitor)
-    {
-        if (_window is null) return false;
-        var hwnd = new WindowInteropHelper(_window).Handle;
-        return hwnd != IntPtr.Zero && MonitorService.FromWindow(hwnd)?.Handle == monitor.Handle;
-    }
-
-    private MonitorDescriptor? ChooseInitialMonitor()
-    {
-        var selected = MonitorService.FindByDeviceName(_settings.Current.SelectedMonitorDevice);
-        var monitors = MonitorService.Enumerate();
-        return monitors.FirstOrDefault(m => m.Handle != selected?.Handle && !m.IsPrimary) ??
-               monitors.FirstOrDefault(m => m.Handle != selected?.Handle) ??
-               monitors.FirstOrDefault(m => !m.IsPrimary) ??
-               monitors.FirstOrDefault();
-    }
-
-    private void CenterOnMonitor(MonitorDescriptor? monitor)
-    {
-        if (_window is null || monitor is null) return;
-        MoveToMonitor(_window, monitor);
-    }
-
-    private void MoveToMonitor(Window window, MonitorDescriptor monitor)
+    private static void ParkAtScreenEdge(Window window)
     {
         var hwnd = new WindowInteropHelper(window).Handle;
         if (hwnd == IntPtr.Zero) return;
+        var monitor = MonitorService.Primary();
+        if (monitor is null) return;
         if (!NativeMethods.GetWindowRect(hwnd, out var rect)) return;
         var width = Math.Max(640, rect.Width);
         var height = Math.Max(360, rect.Height);
-        var maxWidth = (int)(monitor.WorkArea.Width * 0.9);
-        var maxHeight = (int)(monitor.WorkArea.Height * 0.9);
-        if (width > maxWidth) width = maxWidth;
-        if (height > maxHeight) height = maxHeight;
-        var x = monitor.WorkArea.X + (monitor.WorkArea.Width - width) / 2;
-        var y = monitor.WorkArea.Y + (monitor.WorkArea.Height - height) / 2;
-        _suppressGeometrySave = true;
-        try
-        {
-            NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, x, y, width, height,
-                NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
-        }
-        finally
-        {
-            _suppressGeometrySave = false;
-        }
-    }
-
-    private void OnGeometryChanged(object? sender, EventArgs e)
-    {
-        if (_suppressGeometrySave || _window is null || _window.WindowState == WindowState.Minimized) return;
-        _saveTimer.Stop();
-        _saveTimer.Start();
-    }
-
-    private void SaveGeometryNow()
-    {
-        if (_window is null) return;
-        var window = _window;
-        var w = window.RestoreBounds;
-        if (w.Width <= 0 || w.Height <= 0) return;
-        _settings.Update(s =>
-        {
-            s.Windows.StreamLeft = w.Left;
-            s.Windows.StreamTop = w.Top;
-            s.Windows.StreamWidth = w.Width;
-            s.Windows.StreamHeight = w.Height;
-            s.Windows.StreamMaximized = window.WindowState == WindowState.Maximized;
-        });
-    }
-
-    private void OnClosedByUser(object? sender, EventArgs e)
-    {
-        ClosedByUser?.Invoke(this, EventArgs.Empty);
+        // One pixel of the window remains at the right edge; the rest is outside the desktop.
+        // DWM still composes it, so WGC/Discord receive live frames while the operator sees only
+        // an inconspicuous 1px sliver.
+        var x = monitor.Bounds.Right - 1;
+        var y = monitor.Bounds.Y;
+        NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, x, y, width, height,
+            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+        TaskbarHelper.RemoveTab(hwnd);
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        _saveTimer.Stop();
+        _parkTimer.Stop();
+        try { SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged; } catch { /* ignore */ }
         if (_window is not null)
         {
             _window.Loaded -= OnWindowLoaded;
-            _window.LocationChanged -= OnGeometryChanged;
-            _window.SizeChanged -= OnGeometryChanged;
-            _window.ClosedByUser -= OnClosedByUser;
             try { _window.Shutdown(); } catch { /* ignore */ }
             _window = null;
         }
     }
 }
-
 
 
 

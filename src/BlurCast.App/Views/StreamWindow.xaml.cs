@@ -1,10 +1,7 @@
-using System.ComponentModel;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using BlurCast.App.Rendering;
-using BlurCast.App.ViewModels;
-using BlurCast.Core.Interop;
 using BlurCast.Core.Models;
 using BlurCast.Core.Services;
 
@@ -14,7 +11,6 @@ public partial class StreamWindow : Window
 {
     private readonly PowerManager _power;
     private readonly SettingsService _settings;
-    private readonly StreamWindowViewModel _viewModel;
     private readonly DispatcherTimer _renderTimer;
     private D3D11SwapChainHost? _swapChainHost;
     private OutputInfo? _pendingOutput;
@@ -27,8 +23,6 @@ public partial class StreamWindow : Window
         _power = power;
         _settings = settings;
         InitializeComponent();
-        _viewModel = new StreamWindowViewModel(power, settings);
-        DataContext = _viewModel;
         _renderTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(15) };
         _renderTimer.Tick += OnRenderTick;
         Loaded += OnLoaded;
@@ -37,15 +31,10 @@ public partial class StreamWindow : Window
         Closed += OnClosed;
     }
 
-    /// <summary>Set by the app during shutdown so the window can really close.</summary>
     public bool AllowClose { get; set; }
-
-    public event EventHandler? ClosedByUser;
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        var hwnd = new WindowInteropHelper(this).Handle;
-        WindowUtilities.ApplyDarkWindowFrame(hwnd);
         SubscribePower();
         if (_pendingOutput is { } output)
         {
@@ -90,16 +79,24 @@ public partial class StreamWindow : Window
             _power.HandlePresentationFailure("The GPU output is not available for presentation.");
             return;
         }
+
         try
         {
+            // Match the window aspect to the captured content so Discord sees no letterbox.
+            var sourceAspect = output.Width / (double)output.Height;
+            var width = 1280d;
+            var height = Math.Round(width / sourceAspect);
+            if (height < 360) height = 360;
+            if (height > 900) height = 900;
+            Width = width;
+            Height = height;
+
             _swapChainHost = new D3D11SwapChainHost(gpu, texture);
             VideoArea.Children.Add(_swapChainHost);
-            _viewModel.IsAttached = true;
             _presentDirty = true;
             _presentFailures = 0;
             _power.RequestRender();
             _renderTimer.Start();
-            AppLog.Info("Stream Window attached to D3D11 swap chain.");
         }
         catch (Exception ex)
         {
@@ -118,13 +115,9 @@ public partial class StreamWindow : Window
             _swapChainHost.Dispose();
             _swapChainHost = null;
         }
-        _viewModel.IsAttached = false;
     }
 
-    private void OnOutputReleased(object? sender, EventArgs e)
-    {
-        DetachOutput();
-    }
+    private void OnOutputReleased(object? sender, EventArgs e) => DetachOutput();
 
     private void OnRenderTick(object? sender, EventArgs e)
     {
@@ -159,25 +152,16 @@ public partial class StreamWindow : Window
         }
     }
 
-    private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
-
-    private void OnClosing(object? sender, CancelEventArgs e)
+    private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         if (AllowClose) return;
-
-        // Closing the stream window must never leave an invisible capture running.
         e.Cancel = true;
-        Hide();
-        DetachOutput();
-        _power.Stop("Stream Window closed; capture stopped and resources released.");
-        ClosedByUser?.Invoke(this, EventArgs.Empty);
     }
 
     private void OnClosed(object? sender, EventArgs e)
     {
         UnsubscribePower();
         DetachOutput();
-        _viewModel.Shutdown();
     }
 
     public void Shutdown()
@@ -185,8 +169,6 @@ public partial class StreamWindow : Window
         AllowClose = true;
         UnsubscribePower();
         DetachOutput();
-        _viewModel.Shutdown();
         Close();
     }
 }
-

@@ -7,18 +7,21 @@
 
 ```
 ┌──────────────────────────── BlurCast.App (WPF) ───────────────────────────┐
-│ Control Panel (MainWindow + MainViewModel)                                │
-│   ├─ монитор, FPS, движок захвата                                          │
-│   ├─ blur: toggle / slider / F11                                            │
-│   ├─ global hotkeys (HotkeyBox)                                             │
-│   ├─ Discord-инструкции                                                     │
+│ TrayIconService — единственный постоянный UI; startup hidden                │
+│ StartupService — HKCU Run → скрытый запуск при входе в Windows             │
+│                                                                             │
+│ Control Panel (MainWindow + MainViewModel) — создаётся, но не показывается │
+│   ├─ показывается только из трея; закрытие/сворачивание скрывает в трей    │
+│   ├─ монитор, FPS, движок захвата, blur, hotkeys, настройки                │
 │   └─ статистика, ошибки, лог                                                │
 │                                                                             │
-│ Stream Window (StreamWindow + StreamWindowViewModel)                       │
-│   ├─ READY / ERROR / live-статус (WPF)                                      │
+│ Stream Window (StreamWindow) — content-only, без заголовка/FPS/статусов    │
+│   ├─ чёрный фон в IDLE; при START — только GPU-картинка                    │
+│   ├─ паркуется за правым краем экрана, виден 1px                           │
 │   └─ D3D11SwapChainHost (HwndHost + DXGI swap chain)                       │
 │                                                                             │
-│ StreamWindowController — жизненный цикл, позиция, парковка                 │
+│ StreamWindowController — показывает 1px-окно, убирает taskbar-кнопку       │
+│ DiscordShareDetector — privacy-записи Windows → автостарт/автостоп         │
 └───────────────────────────────┬─────────────────────────────────────────────┘
                                 │
 ┌───────────────────────────────▼─────────────────────────────────────────────┐
@@ -31,10 +34,12 @@
 │   └─ ERROR: auto-retry до 3 раз                                             │
 │                                                                             │
 │ CaptureService                                                              │
-│   ├─ авто-выбор: DXGI Desktop Duplication (SDR) / GDI (HDR, fallback)       │
+│   ├─ WGC (free-threaded frame pool + шейдерный blit в стабильную текстуру) │
+│   ├─ fallback: DXGI Desktop Duplication / GDI для HDR и проблемных драйверов│
 │   ├─ собственный capture-поток (AboveNormal)                                │
 │   └─ один стабильный Texture2D с последним кадром                           │
 │                                                                             │
+│ GpuBlitter — шейдерный blit WGC-кадра (обход TDR CopyResource)              │
 │ BlurService                                                                 │
 │   ├─ Direct3D 11 shaders: downsample, Gaussian H/V ×2, composite           │
 │   ├─ six per-pass constant buffers (нет гонки CB)                           │
@@ -44,6 +49,7 @@
 │ HotkeyService — RegisterHotKey + низкоуровневый fallback                    │
 │ SettingsService — JSON в %LOCALAPPDATA%\BlurCast                            │
 │ DiscordIntegration — открытие Discord + ручные шаги                         │
+│ DiscordShareDetector — WGC privacy records, детект сессии Discord           │
 │ MonitorService / WgcInterop / GDI P/Invoke — Win32-слой                     │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -117,10 +123,9 @@ IDLE ──START──▶ CAPTURING ◀──BLUR OFF──┐
 
 Первая версия использовала D3DImage + D3D9Ex shared surface. На тестовой конфигурации
 D3D9-поверхность корректно содержала blur-выход (проверено `GetRenderTargetData`), но WPF
-показывал застывший первый (чёткий) кадр. Причина — ненадёжная межпроцессная/межAPI
-синхронизация legacy shared surface в этой связке. Решение: **HwndHost + DXGI swap chain**.
-Цена — airspace: статусные элементы вынесены из прямоугольника видео (верхняя полоса),
-поэтому они по-прежнему видны и захватываются Discord.
+показывал застывший первый (чёткий) кадр. Поэтому используется **HwndHost + DXGI swap chain**.
+Stream Window сделан полностью content-only: заголовок, FPS и статусы убраны, чтобы Discord
+захватывал только демонстрацию.
 
 ### Windows Graphics Capture
 
@@ -139,6 +144,26 @@ DXGI Desktop Duplication на HDR-дисплее отдаёт `R16G16B16A16_FLOA
 `B8G8R8A8_UNorm`, Auto выбирает GDI-путь. GDI снимает SDR-картинку, как обычный скриншот,
 и загружает её в dynamic D3D11-текстуру для GPU-размытия. Это компромисс по цвету, но
 работает и сохраняет приватность.
+
+### Stream Window: 1px и Discord picker
+
+Полностью скрытое/offscreen-окно WGC не обновляет: Discord получил бы чёрный или
+застывший кадр (проверено). Полностью прозрачный layered-вариант тоже не подошёл из-за
+дочернего HwndHost. Рабочее решение: окно размером 1280×720 стоит так, что на экране
+остаётся ровно 1 пиксель у правого края. DWM продолжает композитировать окно, WGC/Discord
+получают живые кадры (проверено 97–115 кадров за 2 секунды), а пользователь видит только
+незаметную полоску. Кнопка в taskbar удаляется через `ITaskbarList.DeleteTab`, само окно
+остаётся обычным top-level (не tool window), поэтому Discord его перечисляет.
+
+### Автоопределение демонстрации Discord
+
+`DiscordShareDetector` опрашивает публичные privacy-записи Windows:
+`HKCU\...\CapabilityAccessManager\ConsentStore\graphicsCaptureProgrammatic` и
+`graphicsCaptureWithoutBorder`. Для каждой сессии WGC сохраняются `LastUsedTimeStart` и
+`LastUsedTimeStop`; `stop == 0` означает активную сессию. Ищется программа `Discord.exe`;
+дополнительно проверяется, что процесс Discord запущен. Никакого чтения памяти/инжекта.
+При старте сессии App вызывает `StartStreamAsync`, при завершении — `Stop`.
+Если запись не появится (другая версия Discord) остаются F10/трей.
 
 ### Intermittent sharp output
 
@@ -164,15 +189,19 @@ DXGI Desktop Duplication на HDR-дисплее отдаёт `R16G16B16A16_FLOA
 - `HandlePresentationFailure` вызывается при сбое swap chain/D3DImage-подобной презентации.
 - `WM_DISPLAYCHANGE`/`SystemEvents.DisplaySettingsChanged` → проверка монитора и
   рестарт пайплайна при смене размера.
-- Stream Window закрыт → STOP + освобождение ресурсов.
-- Control Panel закрыт → приложение завершает capture и выходит.
+- Stream Window не закрывается пользователем (нет chrome); при выходе приложения
+  останавливает capture и освобождает ресурсы.
+- Control Panel закрыт → скрывается в трей, приложение продолжает работать. Полный выход —
+  только через меню трея (`Exit BlurCast`).
 
 ## 8. Безопасность и приватность
 
 - Нет сетевых вызовов, нет записи кадров на диск.
 - Control Panel: `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`.
-- Stream Window: auto-park на другой монитор; если монитор один — предупреждение.
+- Stream Window: 1px у правого края; никаких FPS/статусов в кадре. Taskbar-кнопка скрыта.
 - Логи — только метаданные.
+- Автоопределение Discord использует только публичные privacy-записи WGC, не процессы
+  памяти и не инжект.
 - DRM/FLAG_SECURE не обходятся; protected-контент может быть чёрным.
 
 
