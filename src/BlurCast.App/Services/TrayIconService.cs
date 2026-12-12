@@ -9,6 +9,7 @@ public sealed record TrayState(
     bool StreamActive,
     bool Paused,
     bool BlurEnabled,
+    int BlurIntensity,
     bool LaunchAtStartup,
     bool AutoStartOnDiscordShare,
     string StateText,
@@ -44,19 +45,20 @@ public sealed class TrayIconService : IDisposable
         _menu = new ContextMenuStrip
         {
             ShowImageMargin = false,
+            ShowCheckMargin = true,
             RenderMode = ToolStripRenderMode.System,
             Font = System.Drawing.SystemFonts.MenuFont
         };
 
         _openItem = new ToolStripMenuItem("Open BlurCast") { Font = new System.Drawing.Font(System.Drawing.SystemFonts.MenuFont!, System.Drawing.FontStyle.Bold) };
         _openItem.Click += (_, _) => Safe(open);
-        _streamItem = new ToolStripMenuItem("Start stream");
+        _streamItem = new ToolStripMenuItem("Start stream") { CheckOnClick = false };
         _streamItem.Click += (_, _) => Safe(toggleStream);
-        _pauseItem = new ToolStripMenuItem("Pause");
+        _pauseItem = new ToolStripMenuItem("Pause") { CheckOnClick = false };
         _pauseItem.Click += (_, _) => Safe(pauseResume);
-        _blurItem = new ToolStripMenuItem("Blur: ON");
+        _blurItem = new ToolStripMenuItem("Blur: ON") { CheckOnClick = false };
         _blurItem.Click += (_, _) => Safe(toggleBlur);
-        _maxBlurItem = new ToolStripMenuItem("Max blur (100%)");
+        _maxBlurItem = new ToolStripMenuItem("Max blur (100%)") { CheckOnClick = false };
         _maxBlurItem.Click += (_, _) => Safe(maxBlur);
         _startupItem = new ToolStripMenuItem("Start with Windows") { CheckOnClick = false };
         _startupItem.Click += (_, _) => Safe(() => setLaunchAtStartup(!_startupItem.Checked));
@@ -106,6 +108,10 @@ public sealed class TrayIconService : IDisposable
             _blurItem.Text = state.BlurEnabled ? "Blur: ON" : "Blur: OFF";
             _blurItem.Enabled = true;
             _maxBlurItem.Enabled = true;
+            _streamItem.Checked = state.StreamActive;
+            _pauseItem.Checked = state.Paused;
+            _blurItem.Checked = state.BlurEnabled;
+            _maxBlurItem.Checked = state.BlurIntensity >= 100;
             _startupItem.Checked = state.LaunchAtStartup;
             _shareAutoItem.Checked = state.AutoStartOnDiscordShare;
             var shareText = state.DiscordSharing ? " · Discord share detected" : string.Empty;
@@ -150,5 +156,7 @@ public sealed class TrayIconService : IDisposable
         _sourceIcon.Dispose();
     }
 }
+
+
 
 

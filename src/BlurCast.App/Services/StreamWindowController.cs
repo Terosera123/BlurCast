@@ -9,8 +9,9 @@ namespace BlurCast.App.Services;
 
 /// <summary>
 /// Owns the Stream Window that Discord uses as a window-capture source. The window is kept
-/// visible to DWM/WGC (Discord's picker needs a normal top-level window) but only a 1-pixel
-/// sliver is on-screen, so the operator never sees the demo window.
+/// visible to DWM/WGC (Discord's picker needs a normal top-level window) but only a tiny
+/// sliver remains at the far right edge of the virtual desktop, so the operator never sees
+/// the demo window itself.
 /// </summary>
 public sealed class StreamWindowController : IDisposable
 {
@@ -51,19 +52,14 @@ public sealed class StreamWindowController : IDisposable
         return _window;
     }
 
-    /// <summary>Creates/shows the captureable window at the screen edge. Safe to call repeatedly.</summary>
+    /// <summary>Creates/shows the captureable window at the far screen edge. Safe to call repeatedly.</summary>
     public void PrepareForDiscord()
     {
         if (_disposed) return;
         var window = EnsureWindow();
-        if (!window.IsVisible)
-        {
-            window.Show();
-        }
+        if (!window.IsVisible) window.Show();
         ParkAtScreenEdge(window);
         _parkTimer.Start();
-        var hwnd = new WindowInteropHelper(window).Handle;
-        if (hwnd != IntPtr.Zero) TaskbarHelper.RemoveTab(hwnd);
     }
 
     private void OnWindowLoaded(object sender, RoutedEventArgs e)
@@ -79,20 +75,20 @@ public sealed class StreamWindowController : IDisposable
 
     private static void ParkAtScreenEdge(Window window)
     {
+        if (!window.IsVisible) return;
         var hwnd = new WindowInteropHelper(window).Handle;
         if (hwnd == IntPtr.Zero) return;
-        var monitor = MonitorService.Primary();
-        if (monitor is null) return;
-        if (!NativeMethods.GetWindowRect(hwnd, out var rect)) return;
-        var width = Math.Max(640, rect.Width);
-        var height = Math.Max(360, rect.Height);
-        // One pixel of the window remains at the right edge; the rest is outside the desktop.
-        // DWM still composes it, so WGC/Discord receive live frames while the operator sees only
-        // an inconspicuous 1px sliver.
-        var x = monitor.Bounds.Right - 1;
-        var y = monitor.Bounds.Y;
-        NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, x, y, width, height,
-            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+
+        // WPF coordinates are DIPs and convert correctly for per-monitor DPI. The earlier
+        // Win32 SetWindowPos used physical coordinates together with DIP-computed monitor
+        // bounds; that placed the large window inside the second monitor, where the operator
+        // could see it. Compute the far-right edge of the virtual desktop in WPF coordinates
+        // instead and leave only a 2-DIP sliver visible. The rest is outside every monitor.
+        var right = SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth;
+        var top = SystemParameters.VirtualScreenTop;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = right - 2;
+        window.Top = top;
         TaskbarHelper.RemoveTab(hwnd);
     }
 
@@ -110,6 +106,3 @@ public sealed class StreamWindowController : IDisposable
         }
     }
 }
-
-
-

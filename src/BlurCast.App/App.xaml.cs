@@ -275,6 +275,7 @@ public partial class App : Application
             StreamActive: _power.IsStreamActive,
             Paused: _power.State == StreamState.Paused,
             BlurEnabled: _power.IsBlurEnabled,
+            BlurIntensity: _settings.Current.BlurIntensity,
             LaunchAtStartup: _settings.Current.LaunchAtStartup,
             AutoStartOnDiscordShare: _settings.Current.AutoStartOnDiscordShare,
             StateText: state,
@@ -337,6 +338,7 @@ public partial class App : Application
         AppLog.Error("Unhandled background exception.", e.ExceptionObject as Exception);
     }
 }
+
 
 
 
