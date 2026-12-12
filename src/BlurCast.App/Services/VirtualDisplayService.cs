@@ -7,9 +7,9 @@ using BlurCast.Core.Services;
 namespace BlurCast.App.Services;
 
 /// <summary>
-/// Prepares the private virtual display used as the invisible Discord-capture surface.
-/// The Amyuni usbmmidd driver must be installed once (requires admin); after that the app
-/// enables it when missing and switches it to 1920x1080 so the hidden Stream Window is crisp.
+/// Controls the private virtual display used as the invisible Discord-capture surface.
+/// Attach/detach is done through the signed Amyuni usbmmidd control tool and does not need
+/// administrator rights once the driver is installed; only the first driver installation does.
 /// </summary>
 public static class VirtualDisplayService
 {
@@ -17,87 +17,150 @@ public static class VirtualDisplayService
     private const int DmPelsHeight = 0x100000;
     private const int DmDisplayFrequency = 0x400000;
     private const int DmBitsPerPel = 0x40000;
+    private static readonly object Gate = new();
+    private static string? _toolDirectory;
 
-    public static void Ensure()
+    public static bool IsAttached => MonitorService.Enumerate().Any(m => m.IsVirtual);
+
+    /// <summary>Prepares the tool path and starts from a detached baseline.</summary>
+    public static void Initialize()
+    {
+        try
+        {
+            _toolDirectory = Path.Combine(AppContext.BaseDirectory, "Tools", "usbmmidd");
+            if (!File.Exists(Path.Combine(_toolDirectory, "deviceinstaller64.exe")))
+            {
+                AppLog.Warn($"Virtual-display control tool is missing under {_toolDirectory}.");
+                return;
+            }
+
+            if (IsAttached)
+            {
+                AppLog.Info("Detaching virtual display left over from a previous run.");
+                Detach();
+            }
+            AppLog.Info("Virtual display initialized detached; it will attach when needed.");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Virtual display initialization failed.", ex);
+        }
+    }
+
+    /// <summary>Attaches the virtual monitor and sets its native 1920x1080 mode.</summary>
+    public static bool Attach()
+    {
+        lock (Gate)
+        {
+            if (IsAttached)
+            {
+                SetMode();
+                return true;
+            }
+            if (_toolDirectory is null) return false;
+
+            if (!RunTool("enableidd 1", elevate: false))
+            {
+                AppLog.Warn("Attaching the virtual display failed; retrying with an elevated install.");
+                if (!RunTool("install usbmmidd.inf usbmmidd", elevate: true)) return false;
+                if (!RunTool("enableidd 1", elevate: true)) return false;
+            }
+
+            if (!WaitFor(() => IsAttached, 6000))
+            {
+                AppLog.Warn("Virtual display did not appear after enableidd 1.");
+                return false;
+            }
+            SetMode();
+            AppLog.Info("Virtual display attached.");
+            return true;
+        }
+    }
+
+    /// <summary>Detaches the virtual monitor so the desktop returns to two physical screens.</summary>
+    public static bool Detach()
+    {
+        lock (Gate)
+        {
+            if (!IsAttached) return true;
+            if (_toolDirectory is null) return false;
+            RunTool("enableidd 0", elevate: false);
+            var detached = WaitFor(() => !IsAttached, 5000);
+            if (detached) AppLog.Info("Virtual display detached.");
+            else AppLog.Warn("Virtual display is still attached after enableidd 0.");
+            return detached;
+        }
+    }
+
+    private static bool RunTool(string arguments, bool elevate)
+    {
+        try
+        {
+            if (_toolDirectory is null) return false;
+            var installer = Path.Combine(_toolDirectory, "deviceinstaller64.exe");
+            var psi = new ProcessStartInfo(installer, arguments)
+            {
+                WorkingDirectory = _toolDirectory,
+                UseShellExecute = elevate,
+                CreateNoWindow = !elevate,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            if (elevate) psi.Verb = "runas";
+            else
+            {
+                // The control tool carries a requireAdministrator manifest, but the actual
+                // attach/detach operations only need the driver's device interface. Running it
+                // as the current user avoids a UAC prompt for every stream.
+                psi.Environment["__COMPAT_LAYER"] = "RunAsInvoker";
+            }
+
+            using var process = Process.Start(psi);
+            if (process is null) return false;
+            if (!process.WaitForExit(15000))
+            {
+                try { process.Kill(true); } catch { /* ignore */ }
+                return false;
+            }
+            return process.ExitCode == 0;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"Virtual-display command failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static bool WaitFor(Func<bool> condition, int timeoutMs)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (Environment.TickCount64 < deadline)
+        {
+            if (condition()) return true;
+            Thread.Sleep(150);
+        }
+        return condition();
+    }
+
+    private static void SetMode()
     {
         try
         {
             var virtualMonitor = MonitorService.Enumerate().FirstOrDefault(m => m.IsVirtual);
-            if (virtualMonitor is null)
-            {
-                AppLog.Warn("No virtual display is active; trying to enable the bundled usbmmidd driver.");
-                if (!TryEnableDriver())
-                {
-                    AppLog.Warn("Virtual display is unavailable. The Stream Window will fall back to a physical monitor.");
-                    return;
-                }
-                virtualMonitor = MonitorService.Enumerate().FirstOrDefault(m => m.IsVirtual);
-            }
-
             if (virtualMonitor is null) return;
-            if (virtualMonitor.Width != 1920 || virtualMonitor.Height != 1080)
-                SetMode(virtualMonitor.DeviceName, 1920, 1080);
-            AppLog.Info($"Virtual display ready: {virtualMonitor.DeviceName} {virtualMonitor.ResolutionText}.");
-        }
-        catch (Exception ex)
-        {
-            AppLog.Error("Virtual display preparation failed.", ex);
-        }
-    }
+            if (virtualMonitor.Width == 1920 && virtualMonitor.Height == 1080) return;
 
-    private static bool TryEnableDriver()
-    {
-        try
-        {
-            var toolDir = Path.Combine(AppContext.BaseDirectory, "Tools", "usbmmidd");
-            var installer = Path.Combine(toolDir, "deviceinstaller64.exe");
-            if (!File.Exists(installer))
-            {
-                AppLog.Warn($"usbmmidd control tool not found at {installer}.");
-                return false;
-            }
-
-            var arguments = $"/c \"\"{installer}\" install usbmmidd.inf usbmmidd && \"{installer}\" enableidd 1\"";
-            var psi = new ProcessStartInfo("cmd.exe", arguments)
-            {
-                WorkingDirectory = toolDir,
-                UseShellExecute = true,
-                Verb = "runas",
-                WindowStyle = ProcessWindowStyle.Hidden
-            };
-            using var process = Process.Start(psi);
-            process?.WaitForExit(30000);
-
-            for (var i = 0; i < 20; i++)
-            {
-                if (MonitorService.Enumerate().Any(m => m.IsVirtual)) return true;
-                Thread.Sleep(500);
-            }
-            return false;
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn($"Could not enable the virtual display: {ex.Message}");
-            return false;
-        }
-    }
-
-    private static void SetMode(string deviceName, int width, int height)
-    {
-        try
-        {
             var dm = new DevMode
             {
-                dmDeviceName = deviceName,
+                dmDeviceName = virtualMonitor.DeviceName,
                 dmSize = (short)Marshal.SizeOf<DevMode>(),
                 dmFields = DmPelsWidth | DmPelsHeight | DmDisplayFrequency | DmBitsPerPel,
-                dmPelsWidth = width,
-                dmPelsHeight = height,
+                dmPelsWidth = 1920,
+                dmPelsHeight = 1080,
                 dmDisplayFrequency = 60,
                 dmBitsPerPel = 32
             };
-            var result = ChangeDisplaySettingsEx(deviceName, ref dm, IntPtr.Zero, 0, IntPtr.Zero);
-            AppLog.Info($"Virtual display mode {width}x{height}: result={result}.");
+            var result = ChangeDisplaySettingsEx(virtualMonitor.DeviceName, ref dm, IntPtr.Zero, 0, IntPtr.Zero);
+            AppLog.Info($"Virtual display mode 1920x1080: result={result}.");
         }
         catch (Exception ex)
         {

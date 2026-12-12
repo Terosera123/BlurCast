@@ -71,6 +71,32 @@ public sealed class StreamWindowController : IDisposable
         _window?.Hide();
     }
 
+    /// <summary>
+    /// Fully releases the WPF Stream Window while idle. It is recreated on the next attach,
+    /// which saves tens of megabytes of WPF/render resources between streams.
+    /// </summary>
+    public void DestroyWindow()
+    {
+        _saveTimer.Stop();
+        var window = _window;
+        if (window is null) return;
+        SaveGeometryNow();
+        _window = null;
+        try
+        {
+            window.Loaded -= OnWindowLoaded;
+            window.LocationChanged -= OnGeometryChanged;
+            window.SizeChanged -= OnGeometryChanged;
+            window.ClosedByUser -= OnClosedByUser;
+            window.AllowClose = true;
+            window.Shutdown();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"Stream Window destruction warning: {ex.Message}");
+        }
+    }
+
     private void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
         if (_window is null) return;
@@ -129,6 +155,17 @@ public sealed class StreamWindowController : IDisposable
         if (_window is null) return false;
         var hwnd = new WindowInteropHelper(_window).Handle;
         return hwnd != IntPtr.Zero && MonitorService.FromWindow(hwnd)?.Handle == monitor.Handle;
+    }
+
+    /// <summary>Shows the Stream Window and places it on the currently attached virtual monitor.</summary>
+    public bool PlaceOnVirtualDisplay()
+    {
+        var monitor = MonitorService.Enumerate().FirstOrDefault(m => m.IsVirtual);
+        if (monitor is null) return false;
+        Show(activate: false);
+        if (_window is null) return false;
+        MoveToMonitor(_window, monitor);
+        return true;
     }
 
     private MonitorDescriptor? ChooseInitialMonitor()

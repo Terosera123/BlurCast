@@ -25,6 +25,10 @@ public partial class App : Application
     private MainViewModel? _viewModel;
     private MainWindow? _mainWindow;
     private TrayIconService? _tray;
+    private DispatcherTimer? _virtualTimer;
+    private DispatcherTimer? _detachTimer;
+    private bool _discordForeground;
+    private string _lastDiscordTitle = string.Empty;
     private bool _shuttingDown;
     private bool _ownsMutex;
     private bool _autoStarted;
@@ -58,15 +62,16 @@ public partial class App : Application
             _hotkeys = new HotkeyService();
             _discord = new DiscordIntegration();
 
-            // The Stream Window lives on a private virtual monitor, so it is invisible while
-            // still being a normal composited window for Discord's WGC capture.
-            VirtualDisplayService.Ensure();
+            // The Stream Window owns a private virtual monitor. It is kept detached while idle
+            // and attaches only for a stream or while Discord/Control Panel needs the window
+            // to appear in the Discord picker.
+            VirtualDisplayService.Initialize();
             _streams = new StreamWindowController(_power, _settings);
             _viewModel = new MainViewModel(_settings, _hotkeys, _power, _discord, _streams);
+            _viewModel.EnsureStreamSurface = EnsureVirtualForStream;
             _mainWindow = new MainWindow(_viewModel);
             MainWindow = _mainWindow;
 
-            _streams.Show(activate: false);
             _tray = new TrayIconService(
                 open: ShowControlPanel,
                 toggleStream: ToggleStream,
@@ -83,10 +88,29 @@ public partial class App : Application
             _power.StateChanged += (_, _) =>
             {
                 if (_power is not null && !_power.IsStreamActive) _autoStarted = false;
+                if (_power is not null && !_power.IsStreamActive && !_power.IsStarting)
+                    ScheduleVirtualDetach();
                 UpdateTray();
             };
             _power.StartingChanged += (_, _) => UpdateTray();
             _settings.Changed += _ => UpdateTray();
+
+            _virtualTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+            _virtualTimer.Tick += (_, _) => UpdateVirtualDisplay();
+            _virtualTimer.Start();
+
+            _detachTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
+            _detachTimer.Tick += (_, _) =>
+            {
+                _detachTimer.Stop();
+                if (_power?.IsStreamActive == true || _power?.IsStarting == true) return;
+                if (_mainWindow?.IsVisible == true) return;
+                HideVirtualDisplay();
+            };
+
+            _discordForeground = DiscordActivity.IsForeground();
+            if (_discordForeground)
+                Dispatcher.BeginInvoke(ShowVirtualForInteraction, DispatcherPriority.ApplicationIdle);
 
             _shareDetector = new DiscordShareDetector();
             _shareDetector.SharingChanged += OnDiscordSharingChanged;
@@ -156,6 +180,8 @@ public partial class App : Application
         if (_shuttingDown || _mainWindow is null) return;
         try
         {
+            // The picker needs BlurCast Stream Window to exist before the user starts a share.
+            ShowVirtualForInteraction();
             if (!_mainWindow.IsVisible) _mainWindow.Show();
             if (_mainWindow.WindowState == WindowState.Minimized)
                 _mainWindow.WindowState = WindowState.Normal;
@@ -168,6 +194,104 @@ public partial class App : Application
         {
             AppLog.Warn($"Could not show Control Panel: {ex.Message}");
         }
+    }
+
+    private Task EnsureVirtualForStream()
+    {
+        // Called before every capture start, including F10 and Discord auto-start.
+        ShowVirtualForInteraction();
+        return Task.CompletedTask;
+    }
+
+    private bool ShowVirtualForInteraction()
+    {
+        if (_shuttingDown) return false;
+        try
+        {
+            if (!VirtualDisplayService.Attach())
+            {
+                AppLog.Warn("Could not attach the virtual display; Stream Window may be unavailable.");
+                return false;
+            }
+            return _streams?.PlaceOnVirtualDisplay() == true;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Could not attach the virtual display.", ex);
+            return false;
+        }
+    }
+
+    private void HideVirtualDisplay()
+    {
+        if (_shuttingDown) return;
+        if (_power?.IsStreamActive == true || _power?.IsStarting == true) return;
+        try
+        {
+            _streams?.Hide();
+            _streams?.DestroyWindow();
+            VirtualDisplayService.Detach();
+            TrimIdleMemory();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"Could not detach the virtual display: {ex.Message}");
+        }
+    }
+
+    private void ScheduleVirtualDetach()
+    {
+        _detachTimer?.Stop();
+        _detachTimer?.Start();
+    }
+
+    private static void TrimIdleMemory()
+    {
+        try
+        {
+            System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+            EmptyWorkingSet(GetCurrentProcess());
+        }
+        catch (Exception ex)
+        {
+            AppLog.Debug($"Idle memory trim skipped: {ex.Message}");
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("psapi.dll")]
+    private static extern bool EmptyWorkingSet(IntPtr process);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    private void UpdateVirtualDisplay()
+    {
+        if (_shuttingDown) return;
+        var foreground = DiscordActivity.IsForeground();
+        var title = foreground ? DiscordActivity.ForegroundTitle() : string.Empty;
+
+        if (foreground && (!_discordForeground || !string.Equals(title, _lastDiscordTitle, StringComparison.Ordinal)))
+        {
+            AppLog.Info("Discord foreground/picker changed; ensuring the virtual display is attached.");
+            ShowVirtualForInteraction();
+        }
+        else if (!foreground && _discordForeground &&
+                 _power?.IsStreamActive != true && _mainWindow?.IsVisible != true)
+        {
+            HideVirtualDisplay();
+        }
+        else if (!foreground && _power?.IsStreamActive != true && _power?.IsStarting != true &&
+                 _mainWindow?.IsVisible != true && VirtualDisplayService.IsAttached)
+        {
+            // Clean up a display left over from a previous run or from a lost foreground event.
+            HideVirtualDisplay();
+        }
+
+        _discordForeground = foreground;
+        _lastDiscordTitle = title;
     }
 
     private void ToggleStream()
@@ -285,6 +409,15 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         _shuttingDown = true;
+        _virtualTimer?.Stop();
+        _detachTimer?.Stop();
+        try
+        {
+            _streams?.Hide();
+            _streams?.DestroyWindow();
+            VirtualDisplayService.Detach();
+        }
+        catch (Exception ex) { AppLog.Warn($"Virtual-display shutdown warning: {ex.Message}"); }
         try { SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged; } catch { /* ignore */ }
         try { _shareDetector?.Dispose(); } catch (Exception ex) { AppLog.Warn($"Share detector shutdown warning: {ex.Message}"); }
         try { _tray?.Dispose(); } catch (Exception ex) { AppLog.Warn($"Tray shutdown warning: {ex.Message}"); }

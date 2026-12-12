@@ -347,6 +347,8 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
+    public Func<Task>? EnsureStreamSurface { get; set; }
+
     public bool LaunchAtStartup
     {
         get => _settings.Current.LaunchAtStartup;
@@ -660,6 +662,7 @@ public sealed class MainViewModel : ObservableObject
     public async Task StartStreamAsync()
     {
         if (!CanStart) return;
+        if (EnsureStreamSurface is not null) await EnsureStreamSurface();
         var monitor = SelectedMonitor ?? Monitors.FirstOrDefault();
         if (monitor is null)
         {
