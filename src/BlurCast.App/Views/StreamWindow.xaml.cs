@@ -16,6 +16,7 @@ public partial class StreamWindow : Window
     private OutputInfo? _pendingOutput;
     private bool _subscribed;
     private bool _presentDirty;
+    private long _renderTicks;
     private int _presentFailures;
 
     public StreamWindow(PowerManager power, SettingsService settings)
@@ -23,7 +24,7 @@ public partial class StreamWindow : Window
         _power = power;
         _settings = settings;
         InitializeComponent();
-        _renderTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(15) };
+        _renderTimer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(15) };
         _renderTimer.Tick += OnRenderTick;
         Loaded += OnLoaded;
         SizeChanged += (_, _) => _presentDirty = true;
@@ -97,6 +98,7 @@ public partial class StreamWindow : Window
             _presentFailures = 0;
             _power.RequestRender();
             _renderTimer.Start();
+            AppLog.Info($"Render timer started: enabled={_renderTimer.IsEnabled}, interval={_renderTimer.Interval.TotalMilliseconds}.");
         }
         catch (Exception ex)
         {
@@ -125,6 +127,8 @@ public partial class StreamWindow : Window
         try
         {
             var rendered = _power.RenderFrame();
+            if (++_renderTicks % 60 == 0)
+                AppLog.Info($"Render tick {_renderTicks}: result={rendered}, state={_power.State}, effective={_power.GetMetrics().BlurPercent}%.");
             if (rendered) _presentDirty = true;
             if (!_presentDirty) return;
 
@@ -172,3 +176,8 @@ public partial class StreamWindow : Window
         Close();
     }
 }
+
+
+
+
+
