@@ -163,14 +163,20 @@ public sealed class CaptureService : IDisposable
                 _activeEngine = "DXGI Desktop Duplication";
                 announcedReady = true;
                 ready.Set();
+                var fallbackToGdi = false;
                 try
                 {
-                    RunDxgiLoop(token, dxgi);
+                    fallbackToGdi = RunDxgiLoop(token, dxgi);
                 }
                 finally
                 {
                     dxgi.Dispose();
                 }
+                if (!fallbackToGdi || token.IsCancellationRequested) return;
+                EnsureFrameCache(gdiBounds.Width, gdiBounds.Height, dynamic: true);
+                _activeEngine = "GDI BitBlt (DXGI black-frame fallback)";
+                AppLog.Warn($"Capture engine switched to {_activeEngine} at {gdiBounds.Width}x{gdiBounds.Height}.");
+                RunGdiLoop(token, gdiBounds);
                 return;
             }
 
@@ -284,7 +290,7 @@ public sealed class CaptureService : IDisposable
         }
     }
 
-    private void RunDxgiLoop(CancellationToken token, DxgiResources resources)
+    private bool RunDxgiLoop(CancellationToken token, DxgiResources resources)
     {
         var duplication = resources.Duplication;
         var timeoutMs = Math.Clamp(1000 / Math.Max(1, _options.TargetFps), 5, 40);
@@ -303,6 +309,7 @@ public sealed class CaptureService : IDisposable
             }
 
             if (result == ResultCode.WaitTimeout) continue;
+            if (token.IsCancellationRequested) return false;
             if (result.Failure) throw new SharpDXException(result, "AcquireNextFrame failed.");
 
             try
@@ -320,9 +327,15 @@ public sealed class CaptureService : IDisposable
                 lock (_gpu.Gate)
                 {
                     var cache = _frameCache;
-                    if (cache is null || token.IsCancellationRequested) return;
+                    if (cache is null || token.IsCancellationRequested) return false;
                     _gpu.ThrowIfDeviceRemoved();
                     _gpu.Context.CopyResource(cache, texture);
+                }
+
+                if (_options.Engine == CaptureEngine.Auto && Interlocked.Read(ref _framesCaptured) >= 4 && IsFrameBlack())
+                {
+                    AppLog.Warn("DXGI Desktop Duplication is returning all-black frames; switching to the GDI capture path.");
+                    return true;
                 }
 
                 RegisterFrame(now);
@@ -333,8 +346,29 @@ public sealed class CaptureService : IDisposable
                 try { duplication.ReleaseFrame(); } catch { /* ignore */ }
             }
         }
+        return false;
     }
 
+    private bool IsFrameBlack()
+    {
+        try
+        {
+            var data = ReadFrameBgra();
+            if (data is null) return false;
+            // Sample a sparse grid; a real desktop has some non-zero pixels here.
+            var step = Math.Max(4, data.Length / 4 / 2048) * 4;
+            for (var i = 0; i + 2 < data.Length; i += step)
+            {
+                if (data[i] != 0 || data[i + 1] != 0 || data[i + 2] != 0) return false;
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"Black-frame probe failed: {ex.Message}");
+            return false;
+        }
+    }
     private void RunGdiLoop(CancellationToken token, PixelRect bounds)
     {
         var screenDc = GdiCaptureNative.GetDC(IntPtr.Zero);
@@ -621,5 +655,10 @@ public sealed class CaptureService : IDisposable
         public CaptureAccessLostException(string message, Exception inner) : base(message, inner) { }
     }
 }
+
+
+
+
+
 
 

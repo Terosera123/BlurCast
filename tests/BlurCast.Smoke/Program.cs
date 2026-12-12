@@ -27,7 +27,7 @@ internal static class Program
         AppLog.Initialize();
         AppLog.EntryAdded += entry =>
         {
-            if (entry.Level >= LogLevel.Warn) Console.WriteLine(entry.Format());
+            Console.WriteLine(entry.Format());
         };
 
         Console.WriteLine("BlurCast self-test: real screen capture + GPU blur + resource release");
@@ -65,9 +65,11 @@ internal static class Program
         try
         {
             gpu = GpuContext.Create();
-            capture = new CaptureService(gpu, monitor, new CaptureOptions(60, true, true));
+            var engine = args.Length > 1 && Enum.TryParse<CaptureEngine>(args[1], true, out var parsedEngine)
+                ? parsedEngine : CaptureEngine.Auto;
+            capture = new CaptureService(gpu, monitor, new CaptureOptions(60, true, true, engine));
             capture.Start();
-            Console.WriteLine($"Capture item: {capture.Width}x{capture.Height}");
+            Console.WriteLine($"Capture item: {capture.Width}x{capture.Height}, engine={capture.ActiveEngine}");
 
             var wait = Stopwatch.StartNew();
             while (capture.FramesCaptured == 0 && wait.Elapsed < TimeSpan.FromSeconds(8))
@@ -239,5 +241,8 @@ internal static class Program
         encoder.Save(fs);
     }
 }
+
+
+
 
 
