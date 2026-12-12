@@ -89,7 +89,11 @@ public partial class MainWindow : Window
 
     private void SaveGeometry()
     {
+        if (!IsLoaded) return;
         var bounds = WindowState == WindowState.Maximized ? RestoreBounds : new Rect(Left, Top, ActualWidth, ActualHeight);
+        if (!double.IsFinite(bounds.Left) || !double.IsFinite(bounds.Top) ||
+            !double.IsFinite(bounds.Width) || !double.IsFinite(bounds.Height))
+            return;
         _settings.Update(s =>
         {
             s.Windows.ControlLeft = bounds.Left;
@@ -100,16 +104,24 @@ public partial class MainWindow : Window
         });
     }
 
+    public bool AllowClose { get; set; }
+
     private void OnClosing(object? sender, CancelEventArgs e)
     {
         _geometrySaveTimer.Stop();
         SaveGeometry();
         _settings.SaveNow();
-        _viewModel.Shutdown();
-        AppLog.Info("Control Panel closing; application will stop capture and exit.");
+        if (AllowClose)
+        {
+            AppLog.Info("Control Panel closing for application exit.");
+            return;
+        }
+        e.Cancel = true;
+        Hide();
+        AppLog.Info("Control Panel hidden to tray.");
     }
 
-    private void MinimizeButton_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    private void MinimizeButton_Click(object sender, RoutedEventArgs e) => Hide();
 
     private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
 

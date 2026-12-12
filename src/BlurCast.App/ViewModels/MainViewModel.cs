@@ -347,6 +347,37 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
+    public bool LaunchAtStartup
+    {
+        get => _settings.Current.LaunchAtStartup;
+        set
+        {
+            if (_settings.Current.LaunchAtStartup == value) return;
+            _settings.Update(s => s.LaunchAtStartup = value);
+            StartupService.SetEnabled(value);
+            OnPropertyChanged();
+            ShowToast(value ? "BlurCast will start hidden in the tray with Windows." : "Windows startup entry removed.");
+        }
+    }
+
+    public bool AutoStartOnDiscordShare
+    {
+        get => _settings.Current.AutoStartOnDiscordShare;
+        set
+        {
+            if (_settings.Current.AutoStartOnDiscordShare == value) return;
+            _settings.Update(s => s.AutoStartOnDiscordShare = value);
+            OnPropertyChanged();
+            ShowToast(value ? "Capture will auto-start when a Discord share is detected." : "Discord share auto-start disabled.");
+        }
+    }
+
+    public void OnExternalSettingsChanged()
+    {
+        OnPropertyChanged(nameof(LaunchAtStartup));
+        OnPropertyChanged(nameof(AutoStartOnDiscordShare));
+    }
+
     public bool DiscordShareConfirmed
     {
         get => _discordShareConfirmed;
@@ -842,6 +873,8 @@ public sealed class MainViewModel : ObservableObject
             OnPropertyChanged(nameof(AutoPark));
             _autoRetry = settings.AutoRetryCapture;
             OnPropertyChanged(nameof(AutoRetry));
+            OnPropertyChanged(nameof(LaunchAtStartup));
+            OnPropertyChanged(nameof(AutoStartOnDiscordShare));
             _showOverlay = settings.ShowStreamOverlay;
             OnPropertyChanged(nameof(ShowOverlay));
             _hotkeyBlur = settings.ToggleBlurKey;

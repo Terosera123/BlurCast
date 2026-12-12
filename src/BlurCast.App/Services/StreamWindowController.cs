@@ -63,6 +63,7 @@ public sealed class StreamWindowController : IDisposable
         {
             window.Activate();
         }
+        RemoveTaskbarTab(window);
     }
 
     public void Hide()
@@ -174,11 +175,18 @@ public sealed class StreamWindowController : IDisposable
         {
             NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, x, y, width, height,
                 NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+            TaskbarHelper.RemoveTab(hwnd);
         }
         finally
         {
             _suppressGeometrySave = false;
         }
+    }
+
+    private static void RemoveTaskbarTab(Window window)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd != IntPtr.Zero) TaskbarHelper.RemoveTab(hwnd);
     }
 
     private void OnGeometryChanged(object? sender, EventArgs e)

@@ -19,6 +19,8 @@ public sealed class AppSettings
     public bool ShowStreamOverlay { get; set; } = true;
     public bool AutoRetryCapture { get; set; } = true;
     public bool StartMinimized { get; set; }
+    public bool LaunchAtStartup { get; set; } = true;
+    public bool AutoStartOnDiscordShare { get; set; } = true;
     public HotkeySettings Hotkeys { get; set; } = new();
     public WindowSettings Windows { get; set; } = new();
 
