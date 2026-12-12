@@ -33,6 +33,9 @@ public sealed class AppSettings
     [JsonIgnore]
     public HotkeyBinding MaxBlurKey => HotkeyBinding.TryParse(Hotkeys.MaxBlur, out var b) ? b : HotkeySettings.DefaultMaxBlur;
 
+    [JsonIgnore]
+    public HotkeyBinding ToggleVirtualDisplayKey => HotkeyBinding.TryParse(Hotkeys.ToggleVirtualDisplay, out var b) ? b : HotkeySettings.DefaultToggleVirtualDisplay;
+
     public AppSettings Clone() => JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(this))!;
 }
 
@@ -41,10 +44,12 @@ public sealed class HotkeySettings
     public static readonly HotkeyBinding DefaultToggleBlur = new(0x78, HotkeyModifiers.None);   // F9
     public static readonly HotkeyBinding DefaultToggleStream = new(0x79, HotkeyModifiers.None); // F10
     public static readonly HotkeyBinding DefaultMaxBlur = new(0x7A, HotkeyModifiers.None);      // F11
+    public static readonly HotkeyBinding DefaultToggleVirtualDisplay = new(0x77, HotkeyModifiers.None); // F8
 
     public string ToggleBlur { get; set; } = "F9";
     public string ToggleStream { get; set; } = "F10";
     public string MaxBlur { get; set; } = "F11";
+    public string ToggleVirtualDisplay { get; set; } = "F8";
 }
 
 public sealed class WindowSettings

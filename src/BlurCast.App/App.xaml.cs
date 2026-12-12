@@ -25,10 +25,8 @@ public partial class App : Application
     private MainViewModel? _viewModel;
     private MainWindow? _mainWindow;
     private TrayIconService? _tray;
-    private DispatcherTimer? _virtualTimer;
     private DispatcherTimer? _detachTimer;
-    private bool _discordForeground;
-    private string _lastDiscordTitle = string.Empty;
+    private bool _virtualManual;
     private bool _shuttingDown;
     private bool _ownsMutex;
     private bool _autoStarted;
@@ -62,15 +60,15 @@ public partial class App : Application
             _hotkeys = new HotkeyService();
             _discord = new DiscordIntegration();
 
-            // The Stream Window owns a private virtual monitor. It is kept detached while idle
-            // and attaches only for a stream or while Discord/Control Panel needs the window
-            // to appear in the Discord picker.
+            // The private virtual monitor is detached at startup. F8 attaches/detaches it
+            // manually; starting a stream also attaches it automatically when needed.
             VirtualDisplayService.Initialize();
             _streams = new StreamWindowController(_power, _settings);
             _viewModel = new MainViewModel(_settings, _hotkeys, _power, _discord, _streams);
             _viewModel.EnsureStreamSurface = EnsureVirtualForStream;
             _mainWindow = new MainWindow(_viewModel);
             MainWindow = _mainWindow;
+            _hotkeys.HotkeyPressed += OnAppHotkey;
 
             _tray = new TrayIconService(
                 open: ShowControlPanel,
@@ -95,22 +93,15 @@ public partial class App : Application
             _power.StartingChanged += (_, _) => UpdateTray();
             _settings.Changed += _ => UpdateTray();
 
-            _virtualTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
-            _virtualTimer.Tick += (_, _) => UpdateVirtualDisplay();
-            _virtualTimer.Start();
-
             _detachTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
             _detachTimer.Tick += (_, _) =>
             {
                 _detachTimer.Stop();
+                if (_virtualManual) return;
                 if (_power?.IsStreamActive == true || _power?.IsStarting == true) return;
                 if (_mainWindow?.IsVisible == true) return;
                 HideVirtualDisplay();
             };
-
-            _discordForeground = DiscordActivity.IsForeground();
-            if (_discordForeground)
-                Dispatcher.BeginInvoke(ShowVirtualForInteraction, DispatcherPriority.ApplicationIdle);
 
             _shareDetector = new DiscordShareDetector();
             _shareDetector.SharingChanged += OnDiscordSharingChanged;
@@ -180,8 +171,6 @@ public partial class App : Application
         if (_shuttingDown || _mainWindow is null) return;
         try
         {
-            // The picker needs BlurCast Stream Window to exist before the user starts a share.
-            ShowVirtualForInteraction();
             if (!_mainWindow.IsVisible) _mainWindow.Show();
             if (_mainWindow.WindowState == WindowState.Minimized)
                 _mainWindow.WindowState = WindowState.Normal;
@@ -199,8 +188,52 @@ public partial class App : Application
     private Task EnsureVirtualForStream()
     {
         // Called before every capture start, including F10 and Discord auto-start.
-        ShowVirtualForInteraction();
+        if (!VirtualDisplayService.IsAttached)
+        {
+            if (!ShowVirtualForInteraction()) return Task.CompletedTask;
+            _virtualManual = false;
+        }
+        else
+        {
+            _streams?.PlaceOnVirtualDisplay();
+        }
         return Task.CompletedTask;
+    }
+
+    private void OnAppHotkey(HotkeyAction action)
+    {
+        if (action != HotkeyAction.ToggleVirtualDisplay) return;
+        Dispatcher.BeginInvoke(ToggleVirtualDisplay);
+    }
+
+    private void ToggleVirtualDisplay()
+    {
+        if (_shuttingDown) return;
+        try
+        {
+            if (VirtualDisplayService.IsAttached)
+            {
+                AppLog.Info("Virtual display toggle: detach requested by F8.");
+                _virtualManual = false;
+                if (_power?.IsStreamActive == true || _power?.IsStarting == true)
+                    _power.Stop("Virtual display detached by hotkey.");
+                HideVirtualDisplay();
+            }
+            else
+            {
+                AppLog.Info("Virtual display toggle: attach requested by F8.");
+                if (ShowVirtualForInteraction())
+                {
+                    _virtualManual = true;
+                    AppLog.Info("Virtual display attached manually; it will stay until F8 is pressed again.");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Virtual display hotkey failed.", ex);
+        }
+        UpdateTray();
     }
 
     private bool ShowVirtualForInteraction()
@@ -267,32 +300,6 @@ public partial class App : Application
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
     private static extern IntPtr GetCurrentProcess();
 
-    private void UpdateVirtualDisplay()
-    {
-        if (_shuttingDown) return;
-        var foreground = DiscordActivity.IsForeground();
-        var title = foreground ? DiscordActivity.ForegroundTitle() : string.Empty;
-
-        if (foreground && (!_discordForeground || !string.Equals(title, _lastDiscordTitle, StringComparison.Ordinal)))
-        {
-            AppLog.Info("Discord foreground/picker changed; ensuring the virtual display is attached.");
-            ShowVirtualForInteraction();
-        }
-        else if (!foreground && _discordForeground &&
-                 _power?.IsStreamActive != true && _mainWindow?.IsVisible != true)
-        {
-            HideVirtualDisplay();
-        }
-        else if (!foreground && _power?.IsStreamActive != true && _power?.IsStarting != true &&
-                 _mainWindow?.IsVisible != true && VirtualDisplayService.IsAttached)
-        {
-            // Clean up a display left over from a previous run or from a lost foreground event.
-            HideVirtualDisplay();
-        }
-
-        _discordForeground = foreground;
-        _lastDiscordTitle = title;
-    }
 
     private void ToggleStream()
     {
@@ -409,7 +416,6 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         _shuttingDown = true;
-        _virtualTimer?.Stop();
         _detachTimer?.Stop();
         try
         {

@@ -10,7 +10,8 @@ public enum HotkeyAction
 {
     ToggleBlur,
     ToggleStream,
-    MaxBlur
+    MaxBlur,
+    ToggleVirtualDisplay
 }
 
 public sealed record HotkeyRegistrationResult(HotkeyAction Action, HotkeyBinding Binding, bool Registered, string? Error);
@@ -24,6 +25,7 @@ public sealed class HotkeyService : IDisposable
     private const int IdToggleBlur = 1;
     private const int IdToggleStream = 2;
     private const int IdMaxBlur = 3;
+    private const int IdToggleVirtualDisplay = 4;
 
     private readonly string _className = "BlurCastHotkeyWindow_" + Guid.NewGuid().ToString("N");
     private readonly WndProc _wndProc;
@@ -99,11 +101,12 @@ public sealed class HotkeyService : IDisposable
 
         UnregisterAllCore();
 
-        var results = new List<HotkeyRegistrationResult>(3)
+        var results = new List<HotkeyRegistrationResult>(4)
         {
             RegisterOne(HotkeyAction.ToggleBlur, IdToggleBlur, settings.ToggleBlurKey),
             RegisterOne(HotkeyAction.ToggleStream, IdToggleStream, settings.ToggleStreamKey),
-            RegisterOne(HotkeyAction.MaxBlur, IdMaxBlur, settings.MaxBlurKey)
+            RegisterOne(HotkeyAction.MaxBlur, IdMaxBlur, settings.MaxBlurKey),
+            RegisterOne(HotkeyAction.ToggleVirtualDisplay, IdToggleVirtualDisplay, settings.ToggleVirtualDisplayKey)
         };
         LastResults = results;
         UpdateFallbackHook(results);
@@ -158,6 +161,7 @@ public sealed class HotkeyService : IDisposable
         UnregisterHotKey(_hwnd, IdToggleBlur);
         UnregisterHotKey(_hwnd, IdToggleStream);
         UnregisterHotKey(_hwnd, IdMaxBlur);
+        UnregisterHotKey(_hwnd, IdToggleVirtualDisplay);
     }
 
     private void UpdateFallbackHook(IReadOnlyList<HotkeyRegistrationResult> results)
@@ -217,6 +221,7 @@ public sealed class HotkeyService : IDisposable
         if (binding == settings.ToggleBlurKey) return HotkeyAction.ToggleBlur;
         if (binding == settings.ToggleStreamKey) return HotkeyAction.ToggleStream;
         if (binding == settings.MaxBlurKey) return HotkeyAction.MaxBlur;
+        if (binding == settings.ToggleVirtualDisplayKey) return HotkeyAction.ToggleVirtualDisplay;
         return null;
     }
 
@@ -243,6 +248,7 @@ public sealed class HotkeyService : IDisposable
                     IdToggleBlur => HotkeyAction.ToggleBlur,
                     IdToggleStream => HotkeyAction.ToggleStream,
                     IdMaxBlur => HotkeyAction.MaxBlur,
+                    IdToggleVirtualDisplay => HotkeyAction.ToggleVirtualDisplay,
                     _ => (HotkeyAction?)null
                 };
                 if (action is { } value)
@@ -274,7 +280,8 @@ public sealed class HotkeyService : IDisposable
     {
         new HotkeyRegistrationResult(HotkeyAction.ToggleBlur, settings.ToggleBlurKey, false, reason),
         new HotkeyRegistrationResult(HotkeyAction.ToggleStream, settings.ToggleStreamKey, false, reason),
-        new HotkeyRegistrationResult(HotkeyAction.MaxBlur, settings.MaxBlurKey, false, reason)
+        new HotkeyRegistrationResult(HotkeyAction.MaxBlur, settings.MaxBlurKey, false, reason),
+        new HotkeyRegistrationResult(HotkeyAction.ToggleVirtualDisplay, settings.ToggleVirtualDisplayKey, false, reason)
     };
 
     public void Dispose()
