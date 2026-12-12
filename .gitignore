@@ -1,0 +1,20 @@
+# Build output
+artifacts/
+bin/
+obj/
+**/obj/
+**/bin/
+dist/
+*.user
+*.suo
+*.cache
+
+# IDE
+.vs/
+.idea/
+.vscode/
+
+# Logs and local test images
+*.log
+*.dmp
+artifacts/selftest/
