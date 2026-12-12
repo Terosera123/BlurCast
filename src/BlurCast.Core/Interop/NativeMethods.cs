@@ -216,7 +216,15 @@ public static class NativeMethods
         [PreserveSig] int CreateForWindow(IntPtr window, ref Guid iid, out IntPtr result);
         [PreserveSig] int CreateForMonitor(IntPtr monitor, ref Guid iid, out IntPtr result);
     }
+    [DllImport("user32.dll", EntryPoint = "ClipCursor")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool ClipCursor(ref RECT rect);
+
+    [DllImport("user32.dll", EntryPoint = "ClipCursor")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool ReleaseCursorClip(IntPtr rect);
 }
+
 
 
 

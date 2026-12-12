@@ -48,6 +48,11 @@ public sealed record MonitorDescriptor(
 {
     public int Width => Bounds.Width;
     public int Height => Bounds.Height;
+    public bool IsVirtual =>
+        DisplayName.Contains("Non-PnP", StringComparison.OrdinalIgnoreCase) ||
+        DisplayName.Contains("USB Mobile", StringComparison.OrdinalIgnoreCase);
+
     public string ResolutionText => $"{Width} × {Height}";
     public string Summary => $"{DisplayName} · {ResolutionText}" + (IsPrimary ? " · Primary" : "");
 }
+

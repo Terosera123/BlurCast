@@ -73,6 +73,13 @@ public sealed class StreamWindowController : IDisposable
     private void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
         if (_window is null) return;
+        var virtualMonitor = MonitorService.Enumerate().FirstOrDefault(m => m.IsVirtual);
+        if (virtualMonitor is not null)
+        {
+            MoveToMonitor(_window, virtualMonitor);
+            SaveGeometryNow();
+            return;
+        }
         var w = _settings.Current.Windows;
         if (w.StreamLeft is null || w.StreamTop is null)
             CenterOnMonitor(ChooseInitialMonitor());
@@ -96,7 +103,15 @@ public sealed class StreamWindowController : IDisposable
         if (current is null || current.Handle != captureMonitor.Handle) return true;
 
         var monitors = MonitorService.Enumerate();
-        var target = monitors.FirstOrDefault(m => m.Handle != captureMonitor.Handle);
+        var virtualTarget = monitors.FirstOrDefault(m => m.IsVirtual && m.Handle != captureMonitor.Handle);
+        if (virtualTarget is not null)
+        {
+            MoveToMonitor(window, virtualTarget);
+            AppLog.Info($"Stream Window placed on virtual display {virtualTarget.DeviceName}; it is not visible to the operator.");
+            return true;
+        }
+
+        var target = monitors.FirstOrDefault(m => !m.IsVirtual && m.Handle != captureMonitor.Handle);
         if (target is null)
         {
             AppLog.Warn("Stream Window is on the captured display and no second monitor is available; recursive mirroring is unavoidable.");
@@ -119,7 +134,8 @@ public sealed class StreamWindowController : IDisposable
     {
         var selected = MonitorService.FindByDeviceName(_settings.Current.SelectedMonitorDevice);
         var monitors = MonitorService.Enumerate();
-        return monitors.FirstOrDefault(m => m.Handle != selected?.Handle && !m.IsPrimary) ??
+        return monitors.FirstOrDefault(m => m.IsVirtual) ??
+               monitors.FirstOrDefault(m => m.Handle != selected?.Handle && !m.IsPrimary) ??
                monitors.FirstOrDefault(m => m.Handle != selected?.Handle) ??
                monitors.FirstOrDefault(m => !m.IsPrimary) ??
                monitors.FirstOrDefault();
@@ -138,10 +154,19 @@ public sealed class StreamWindowController : IDisposable
         if (!NativeMethods.GetWindowRect(hwnd, out var rect)) return;
         var width = Math.Max(640, rect.Width);
         var height = Math.Max(360, rect.Height);
-        var maxWidth = (int)(monitor.WorkArea.Width * 0.9);
-        var maxHeight = (int)(monitor.WorkArea.Height * 0.9);
-        if (width > maxWidth) width = maxWidth;
-        if (height > maxHeight) height = maxHeight;
+        var maxWidth = monitor.IsVirtual ? monitor.Bounds.Width : (int)(monitor.WorkArea.Width * 0.9);
+        var maxHeight = monitor.IsVirtual ? monitor.Bounds.Height : (int)(monitor.WorkArea.Height * 0.9);
+        if (monitor.IsVirtual)
+        {
+            // Fill the private virtual monitor for the best quality; the operator cannot see it.
+            width = maxWidth;
+            height = maxHeight;
+        }
+        else
+        {
+            if (width > maxWidth) width = maxWidth;
+            if (height > maxHeight) height = maxHeight;
+        }
         var x = monitor.WorkArea.X + (monitor.WorkArea.Width - width) / 2;
         var y = monitor.WorkArea.Y + (monitor.WorkArea.Height - height) / 2;
         _suppressGeometrySave = true;

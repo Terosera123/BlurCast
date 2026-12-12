@@ -19,6 +19,11 @@
   <ItemGroup>
     <ProjectReference Include="..\BlurCast.Core\BlurCast.Core.csproj" />
     <Resource Include="Assets\blurcast.ico" />
+    <None Include="..\..\tools\usbmmidd_v2\usbmmidd_v2\**\*"
+          Link="Tools\usbmmidd\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
+

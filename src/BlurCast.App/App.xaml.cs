@@ -49,6 +49,7 @@ public partial class App : Application
             _power = new PowerManager(_settings);
             _hotkeys = new HotkeyService();
             _discord = new DiscordIntegration();
+            VirtualDisplayService.Ensure();
             _streams = new StreamWindowController(_power, _settings);
             _viewModel = new MainViewModel(_settings, _hotkeys, _power, _discord, _streams);
             _mainWindow = new MainWindow(_viewModel);
@@ -127,6 +128,7 @@ public partial class App : Application
         AppLog.Error("Unhandled background exception.", e.ExceptionObject as Exception);
     }
 }
+
 
 
 

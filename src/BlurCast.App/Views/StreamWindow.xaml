@@ -17,13 +17,13 @@
 
     <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="36" />
-            <RowDefinition Height="Auto" />
+            <RowDefinition Height="0" />
+            <RowDefinition Height="0" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
         <!-- Compact custom chrome; it is part of the window Discord captures. -->
-        <Border Grid.Row="0" Background="#0B0D15" BorderBrush="#1B2030" BorderThickness="0,0,0,1">
+        <Border Grid.Row="0" Background="#0B0D15" BorderBrush="#1B2030" BorderThickness="0,0,0,1" Visibility="Collapsed">
             <Grid Margin="12,0,8,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -53,7 +53,7 @@
 
         <!-- Live status strip. It is deliberately outside the HwndHost video area, so it is
              visible over the swap chain and still captured by Discord. -->
-        <Border Grid.Row="1" Visibility="{Binding IsOverlayVisible, Converter={StaticResource BoolToVisibility}}"
+        <Border Grid.Row="1" Visibility="Collapsed"
                 Background="#0A0C12" BorderBrush="#1B2030" BorderThickness="0,0,0,1" Padding="14,7">
             <Grid>
                 <StackPanel Orientation="Horizontal">

@@ -1037,7 +1037,7 @@ public sealed class MainViewModel : ObservableObject
     {
         var previous = _selectedMonitor;
         var saved = _settings.Current.SelectedMonitorDevice;
-        var monitors = MonitorService.Enumerate();
+        var monitors = MonitorService.Enumerate().Where(m => !m.IsVirtual).ToArray();
         _syncing = true;
         try
         {
@@ -1081,6 +1081,7 @@ public sealed class MainViewModel : ObservableObject
         _discord.ShareConfirmedChanged -= OnDiscordShareChanged;
     }
 }
+
 
 
 
