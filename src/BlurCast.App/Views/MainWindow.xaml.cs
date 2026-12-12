@@ -14,8 +14,6 @@ public partial class MainWindow : Window
     private readonly SettingsService _settings;
     private readonly DispatcherTimer _geometrySaveTimer;
 
-    public bool AllowClose { get; set; }
-
     public MainWindow(MainViewModel viewModel)
     {
         _viewModel = viewModel;
@@ -91,11 +89,7 @@ public partial class MainWindow : Window
 
     private void SaveGeometry()
     {
-        if (!IsLoaded) return;
         var bounds = WindowState == WindowState.Maximized ? RestoreBounds : new Rect(Left, Top, ActualWidth, ActualHeight);
-        if (!double.IsFinite(bounds.Left) || !double.IsFinite(bounds.Top) ||
-            !double.IsFinite(bounds.Width) || !double.IsFinite(bounds.Height))
-            return;
         _settings.Update(s =>
         {
             s.Windows.ControlLeft = bounds.Left;
@@ -111,18 +105,11 @@ public partial class MainWindow : Window
         _geometrySaveTimer.Stop();
         SaveGeometry();
         _settings.SaveNow();
-        if (AllowClose)
-        {
-            AppLog.Info("Control Panel closing for application exit.");
-            return;
-        }
-        // Closing the panel only hides it; BlurCast keeps running in the notification area.
-        e.Cancel = true;
-        Hide();
-        AppLog.Info("Control Panel hidden to tray.");
+        _viewModel.Shutdown();
+        AppLog.Info("Control Panel closing; application will stop capture and exit.");
     }
 
-    private void MinimizeButton_Click(object sender, RoutedEventArgs e) => Hide();
+    private void MinimizeButton_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
 
     private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
 
@@ -130,5 +117,3 @@ public partial class MainWindow : Window
 
     private void HotkeyBox_CaptureEnded(object sender, EventArgs e) => _viewModel.EndHotkeyCapture();
 }
-
-

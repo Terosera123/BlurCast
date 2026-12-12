@@ -44,12 +44,15 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="OPEN STREAM WINDOW" Style="{StaticResource GhostButtonStyle}" Padding="12,7"
+                            FontSize="10.5" Command="{Binding ShowStreamWindowCommand}"
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True" Margin="0,0,6,0" />
                     <Button Style="{StaticResource IconButtonStyle}" Click="MinimizeButton_Click"
-                            shell:WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Hide to tray">
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Minimize">
                         <TextBlock Text="&#xE921;" FontFamily="{StaticResource IconFont}" FontSize="11" />
                     </Button>
                     <Button Style="{StaticResource IconButtonStyle}" Click="CloseButton_Click"
-                            shell:WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Hide to tray">
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Close BlurCast">
                         <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="11" />
                     </Button>
                 </StackPanel>
@@ -320,6 +323,15 @@
                                                       VerticalAlignment="Center" IsChecked="{Binding CaptureCursor, Mode=TwoWay}" />
                                         </Grid>
                                         <Border Height="1" Background="#202534" />
+                                        <Grid Height="49">
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="Keep Stream Window off the captured display" FontSize="12" Foreground="{StaticResource TextBrush}" />
+                                                <TextBlock Text="Avoids the stream mirroring itself when a second monitor is available" Style="{StaticResource SmallStyle}" Margin="0,2,0,0" />
+                                            </StackPanel>
+                                            <CheckBox Style="{StaticResource ToggleSwitchStyle}" HorizontalAlignment="Right"
+                                                      VerticalAlignment="Center" IsChecked="{Binding AutoPark, Mode=TwoWay}" />
+                                        </Grid>
+                                        <Border Height="1" Background="#202534" />
                                         <Grid Height="43">
                                             <StackPanel VerticalAlignment="Center">
                                                 <TextBlock Text="Automatic recovery" FontSize="12" Foreground="{StaticResource TextBrush}" />
@@ -402,8 +414,11 @@
                                 <Grid Margin="0,8,0,0">
                                     <Button Content="OPEN DISCORD" Style="{StaticResource SecondaryButtonStyle}" Padding="13,8" FontSize="10.5"
                                             Command="{Binding OpenDiscordCommand}" HorizontalAlignment="Left" />
+                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding DiscordShareConfirmed, Mode=TwoWay}"
+                                              HorizontalAlignment="Right" VerticalAlignment="Center" />
                                 </Grid>
-                                <TextBlock Text="BlurCast detects a live Discord Graphics Capture session through public Windows privacy records and starts/stops capture automatically. If detection is unavailable, press F10."
+                                <TextBlock Text="{Binding DiscordStatus}" Style="{StaticResource SmallStyle}" Margin="0,8,0,0" />
+                                <TextBlock Text="Discord has no public API for detecting a specific window share. This is manual by design; BlurCast never inspects Discord's processes."
                                            Style="{StaticResource SmallStyle}" Margin="0,8,0,0" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
@@ -432,7 +447,7 @@
                                     </StackPanel>
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,7">
                                         <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}" FontSize="9" Foreground="{StaticResource SuccessBrush}" VerticalAlignment="Center" />
-                                        <TextBlock Text="Stream Window is hidden but available to Discord" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" Margin="8,0,0,0" />
+                                        <TextBlock Text="Stream Window stays open with READY" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" Margin="8,0,0,0" />
                                     </StackPanel>
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}" FontSize="9" Foreground="{StaticResource SuccessBrush}" VerticalAlignment="Center" />
@@ -441,17 +456,21 @@
                                 </StackPanel>
                                 <StackPanel Margin="0,10,0,0">
                                     <Grid Height="38">
-                                        <TextBlock Text="Start with Windows (hidden in tray)" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" />
+                                        <TextBlock Text="Start Control Panel minimized" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" />
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                                  IsChecked="{Binding LaunchAtStartup, Mode=TwoWay}" />
+                                                  IsChecked="{Binding StartMinimized, Mode=TwoWay}" />
                                     </Grid>
                                     <Grid Height="38">
-                                        <TextBlock Text="Auto-start capture when Discord shares" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" />
+                                        <TextBlock Text="Keep Stream Window always on top" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" />
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                                  IsChecked="{Binding AutoStartOnDiscordShare, Mode=TwoWay}" />
+                                                  IsChecked="{Binding StreamAlwaysOnTop, Mode=TwoWay}" />
                                     </Grid>
-                                </StackPanel>
-                                <Border Background="#0A0D14" CornerRadius="9" Padding="11,8" Margin="0,13,0,0">
+                                    <Grid Height="38">
+                                        <TextBlock Text="Show live status inside stream" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" />
+                                        <CheckBox Style="{StaticResource ToggleSwitchStyle}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                  IsChecked="{Binding ShowOverlay, Mode=TwoWay}" />
+                                    </Grid>
+                                </StackPanel>                                <Border Background="#0A0D14" CornerRadius="9" Padding="11,8" Margin="0,13,0,0">
                                     <Grid>
                                         <TextBlock Text="GPU DEVICE" Style="{StaticResource SectionLabelStyle}" FontSize="8" VerticalAlignment="Center" />
                                         <TextBlock Text="{Binding AdapterDisplay}" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}"
@@ -542,13 +561,13 @@
                 <TextBlock Text="{Binding SettingsSavedText}" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="9.5" Foreground="{StaticResource TextFaintBrush}" />
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <TextBlock Text="{Binding StreamWindowStatus}" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
-
+                    <Button Content="SHOW STREAM WINDOW" Style="{StaticResource GhostButtonStyle}" Padding="10,5" FontSize="9"
+                            Command="{Binding ShowStreamWindowCommand}" />
                 </StackPanel>
             </Grid>
         </Border>
     </Grid>
 </Window>
-
 
 
 

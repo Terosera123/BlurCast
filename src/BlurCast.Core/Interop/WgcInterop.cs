@@ -98,46 +98,6 @@ public static class WgcInterop
         }
     }
 
-    public static GraphicsCaptureItem CreateItemForWindow(IntPtr windowHandle)
-    {
-        if (windowHandle == IntPtr.Zero) throw new ArgumentException("Window handle is zero.", nameof(windowHandle));
-
-        var hr = WindowsCreateString(GraphicsCaptureItemClass, GraphicsCaptureItemClass.Length, out var className);
-        if (hr < 0) Marshal.ThrowExceptionForHR(hr);
-
-        IntPtr factoryPtr = IntPtr.Zero;
-        try
-        {
-            var interopIid = GraphicsCaptureItemInteropIid;
-            hr = RoGetActivationFactory(className, ref interopIid, out factoryPtr);
-            if (hr < 0) Marshal.ThrowExceptionForHR(hr);
-
-            var interop = (IGraphicsCaptureItemInterop)Marshal.GetObjectForIUnknown(factoryPtr);
-            try
-            {
-                var itemIid = GraphicsCaptureItemIid;
-                hr = interop.CreateForWindow(windowHandle, ref itemIid, out var itemPtr);
-                if (hr < 0) Marshal.ThrowExceptionForHR(hr);
-                try
-                {
-                    return GraphicsCaptureItem.FromAbi(itemPtr);
-                }
-                finally
-                {
-                    if (itemPtr != IntPtr.Zero) Marshal.Release(itemPtr);
-                }
-            }
-            finally
-            {
-                Marshal.ReleaseComObject(interop);
-            }
-        }
-        finally
-        {
-            if (factoryPtr != IntPtr.Zero) Marshal.Release(factoryPtr);
-            WindowsDeleteString(className);
-        }
-    }
     /// <summary>
     /// Returns an owning SharpDX texture for the frame's IDirect3DSurface. The caller must dispose it.
     /// </summary>
@@ -171,6 +131,5 @@ public static class WgcInterop
         }
     }
 }
-
 
 

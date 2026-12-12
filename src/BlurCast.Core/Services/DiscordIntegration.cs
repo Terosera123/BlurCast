@@ -3,21 +3,19 @@ using System.Diagnostics;
 namespace BlurCast.Core.Services;
 
 /// <summary>
-/// Discord integration uses only supported public mechanisms: launching Discord and presenting the
-/// user with exact steps. The tray build keeps the capture window off-screen and uses the Windows
-/// screen-capture privacy records to detect when Discord starts/stops a WGC session; no injection
-/// or hidden Discord process monitoring is performed. If Discord changes its capture internals,
-/// the manual F10/tray controls remain available.
+/// Discord integration deliberately uses only supported public mechanisms: launching Discord and
+/// presenting the user with exact manual steps. Discord does not expose a public API that reports
+/// whether another application's window is currently being screen-shared, so there is no reliable
+/// way to detect the start/end of a share. We do not inspect processes or inject into Discord.
 /// </summary>
 public sealed class DiscordIntegration
 {
     public IReadOnlyList<string> ShareSteps { get; } = new[]
     {
-        "BlurCast is already running hidden in the notification area.",
         "Open Discord and join a voice channel or call.",
         "Press the screen-share button, then choose \"Window\".",
-        "Select \"BlurCast Stream Window\" — it is invisible on your desktop.",
-        "Click Share; capture auto-starts when Discord's share is detected (or press F10).",
+        "Select \"BlurCast Stream Window\" from the window list.",
+        "Click Share. BlurCast keeps the original desktop untouched.",
         "Use F9 to blur, F11 for maximum blur, F10 to start or stop capture."
     };
 
@@ -50,4 +48,3 @@ public sealed class DiscordIntegration
         }
     }
 }
-
