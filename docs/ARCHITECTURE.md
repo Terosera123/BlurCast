@@ -124,13 +124,13 @@ D3D9-поверхность корректно содержала blur-выхо�
 
 ### Windows Graphics Capture
 
-`WgcCaptureService` реализует WGC: raw COM interop для `IGraphicsCaptureItemInterop`,
+WGC реализован внутри `CaptureService`: raw COM interop для `IGraphicsCaptureItemInterop`,
 `GraphicsCaptureItem.FromAbi`, free-threaded `Direct3D11CaptureFramePool`, извлечение
 `ID3D11Texture2D` через `IDirect3DDxgiInterfaceAccess`. На тестовой системе копирование
-shared WGC-текстуры кадра вызывало `DXGI_ERROR_DEVICE_HUNG` (TDR) в NVIDIA-драйвере.
-Поэтому runtime-путь WGC отключён; используются Direct3D Desktop Duplication и GDI +
-GPU blur. WGC-код оставлен как экспериментальная база для систем, где драйвер работает
-корректно.
+shared WGC-текстуры кадра через `CopyResource` вызывало `DXGI_ERROR_DEVICE_HUNG` (TDR).
+Обход — `GpuBlitter`: WGC-кадр отрисовывается full-screen-шейдером в промежуточную
+GPU-текстуру; после этого WGC стабильно работает и является основным движком. При
+недоступности WGC Auto переходит на DXGI Desktop Duplication / GDI.
 
 ### HDR / advanced color
 
@@ -174,3 +174,6 @@ DXGI Desktop Duplication на HDR-дисплее отдаёт `R16G16B16A16_FLOA
 - Stream Window: auto-park на другой монитор; если монитор один — предупреждение.
 - Логи — только метаданные.
 - DRM/FLAG_SECURE не обходятся; protected-контент может быть чёрным.
+
+
+

@@ -103,7 +103,8 @@ public sealed class MainViewModel : ObservableObject
 
         CaptureEngines = new ObservableCollection<CaptureEngineOption>
         {
-            new(CaptureEngine.Auto, "Auto (recommended)", "DXGI when available; GDI fallback on HDR displays or incompatible drivers."),
+            new(CaptureEngine.Auto, "Auto (recommended)", "Windows Graphics Capture first; DXGI/GDI fallback if unavailable."),
+            new(CaptureEngine.Wgc, "Windows Graphics Capture", "Native WGC frames, displayed and blurred on the GPU."),
             new(CaptureEngine.Gdi, "GDI compatibility", "Most compatible. Works on HDR displays; uploads frames to the GPU for blur."),
             new(CaptureEngine.DesktopDuplication, "DXGI Desktop Duplication", "Lowest latency on SDR displays.")
         };
@@ -1080,6 +1081,7 @@ public sealed class MainViewModel : ObservableObject
         _discord.ShareConfirmedChanged -= OnDiscordShareChanged;
     }
 }
+
 
 
 

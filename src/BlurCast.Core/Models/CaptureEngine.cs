@@ -7,5 +7,8 @@ public enum CaptureEngine
     /// <summary>DXGI Desktop Duplication (Direct3D, lowest latency).</summary>
     DesktopDuplication,
     /// <summary>GDI BitBlt compatibility path (works on HDR displays and problematic drivers).</summary>
-    Gdi
+    Gdi,
+    /// <summary>Windows Graphics Capture (Direct3D GPU frames).</summary>
+    Wgc
 }
+

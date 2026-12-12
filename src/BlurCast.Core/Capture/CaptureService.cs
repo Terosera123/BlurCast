@@ -7,6 +7,10 @@ using BlurCast.Core.Services;
 using SharpDX;
 using SharpDX.Direct3D11;
 using SharpDX.DXGI;
+using Windows.Graphics.Capture;
+using Windows.Graphics.DirectX;
+using Windows.Graphics.DirectX.Direct3D11;
+using ShaderResourceView = SharpDX.Direct3D11.ShaderResourceView;
 using Device11 = SharpDX.Direct3D11.Device;
 using MapFlags = SharpDX.Direct3D11.MapFlags;
 using Resource = SharpDX.DXGI.Resource;
@@ -16,18 +20,19 @@ using ResultCode = SharpDX.DXGI.ResultCode;
 namespace BlurCast.Core.Capture;
 
 /// <summary>
-/// Real desktop capture with two selectable Direct3D/GDI backends:
+/// Real desktop capture with a Windows Graphics Capture primary path and two fallbacks:
 ///
-/// * DXGI Desktop Duplication — lowest latency, fully GPU-resident frames. Used when the output
-///   is a normal 8-bit composition surface and the driver supports duplication.
-/// * GDI BitBlt compatibility path — used automatically on HDR/advanced-color outputs and on
-///   drivers where duplication returns black frames. The desktop is captured into a DIB and
-///   uploaded to a dynamic D3D11 texture; GPU blur remains unchanged.
+/// * Windows Graphics Capture — free-threaded WGC frame pool; each frame is drawn by a shader
+///   into a stable GPU texture (CopyResource from shared WGC frames caused a driver TDR on the
+///   tested NVIDIA/HDR machine).
+/// * DXGI Desktop Duplication — used when WGC is unavailable; black frames automatically switch
+///   to the GDI path.
+/// * GDI BitBlt compatibility path — used on HDR/advanced-color outputs and problematic drivers.
+///   The desktop is captured into a DIB and uploaded to a dynamic D3D11 texture; GPU blur remains
+///   unchanged.
 ///
-/// A separate background thread owns capture so the WPF UI thread never blocks. Windows Graphics
-/// Capture is implemented in <see cref="WgcCaptureService"/>; it is kept as an experimental
-/// backend because its shared frame textures caused a GPU TDR on this NVIDIA/HDR configuration.
-/// No screen data leaves the machine.
+/// A separate background thread owns capture so the WPF UI thread never blocks. No screen data
+/// leaves the machine.
 /// </summary>
 public sealed class CaptureService : IDisposable
 {
@@ -35,6 +40,7 @@ public sealed class CaptureService : IDisposable
     private readonly MonitorDescriptor _monitor;
     private readonly CaptureOptions _options;
     private readonly object _lifecycleLock = new();
+    private readonly object _copyLock = new();
 
     private Thread? _thread;
     private CancellationTokenSource? _cts;
@@ -42,6 +48,7 @@ public sealed class CaptureService : IDisposable
     private Exception? _startupError;
     private Texture2D? _frameCache;
     private bool _frameCacheDynamic;
+    private bool _frameCacheRenderTarget;
     private bool _running;
     private bool _disposed;
     private long _framesCaptured;
@@ -56,6 +63,11 @@ public sealed class CaptureService : IDisposable
     private long _lastAcceptedTimestamp;
     private readonly long _minFrameIntervalTicks;
     private string _activeEngine = "None";
+    private GpuBlitter? _wgcBlitter;
+    private IDirect3DDevice? _wgcDevice;
+    private GraphicsCaptureItem? _wgcItem;
+    private Direct3D11CaptureFramePool? _wgcPool;
+    private GraphicsCaptureSession? _wgcSession;
 
     public CaptureService(GpuContext gpu, MonitorDescriptor monitor, CaptureOptions options)
     {
@@ -128,6 +140,27 @@ public sealed class CaptureService : IDisposable
         var announcedReady = false;
         try
         {
+            if (_options.Engine is CaptureEngine.Auto or CaptureEngine.Wgc)
+            {
+                if (!WgcInterop.IsSupported())
+                {
+                    if (_options.Engine == CaptureEngine.Wgc)
+                        throw new PlatformNotSupportedException("Windows Graphics Capture is not supported on this Windows version.");
+                    AppLog.Warn("Windows Graphics Capture is not supported; falling back to Direct3D capture.");
+                }
+                else
+                {
+                    try
+                    {
+                        RunWgcLoop(token, ready);
+                        return;
+                    }
+                    catch (Exception ex) when (_options.Engine == CaptureEngine.Auto)
+                    {
+                        AppLog.Warn($"Windows Graphics Capture failed to initialize ({ex.Message}); falling back to DXGI/GDI.");
+                    }
+                }
+            }
             DxgiResources? dxgi = null;
             var useGdi = _options.Engine == CaptureEngine.Gdi;
             PixelRect gdiBounds = _monitor.Bounds;
@@ -217,6 +250,141 @@ public sealed class CaptureService : IDisposable
         }
     }
 
+    private void RunWgcLoop(CancellationToken token, ManualResetEventSlim ready)
+    {
+        var readyAnnounced = false;
+        try
+        {
+            _wgcDevice = WgcInterop.CreateWinRtDevice(_gpu);
+            _wgcItem = WgcInterop.CreateItemForMonitor(_monitor.Handle);
+            var width = _wgcItem.Size.Width;
+            var height = _wgcItem.Size.Height;
+            if (width <= 0 || height <= 0)
+                throw new InvalidOperationException("WGC reported an invalid capture size.");
+
+            EnsureFrameCache(width, height, dynamic: false, renderTarget: true);
+            Volatile.Write(ref _width, width);
+            Volatile.Write(ref _height, height);
+            _activeEngine = "Windows Graphics Capture";
+            _wgcBlitter = new GpuBlitter(_gpu);
+            _wgcPool = Direct3D11CaptureFramePool.CreateFreeThreaded(
+                _wgcDevice,
+                DirectXPixelFormat.B8G8R8A8UIntNormalized,
+                4,
+                _wgcItem.Size);
+            _wgcPool.FrameArrived += OnWgcFrameArrived;
+            _wgcItem.Closed += OnWgcItemClosed;
+            _wgcSession = _wgcPool.CreateCaptureSession(_wgcItem);
+            _wgcSession.IsCursorCaptureEnabled = _options.CaptureCursor;
+            _wgcSession.StartCapture();
+            readyAnnounced = true;
+            ready.Set();
+            AppLog.Info($"WGC capture started: {_monitor.DeviceName}, {width}x{height}, target {_options.TargetFps} fps, cursor={_options.CaptureCursor}.");
+
+            while (!token.IsCancellationRequested)
+                Thread.Sleep(25);
+        }
+        catch (Exception ex)
+        {
+            if (!readyAnnounced)
+                throw new InvalidOperationException("Windows Graphics Capture initialization failed.", ex);
+            FailWgc("Windows Graphics Capture stopped unexpectedly.", ex);
+        }
+        finally
+        {
+            _running = false;
+            if (_wgcPool is not null) _wgcPool.FrameArrived -= OnWgcFrameArrived;
+            if (_wgcItem is not null) _wgcItem.Closed -= OnWgcItemClosed;
+            try { _wgcSession?.Dispose(); } catch { /* ignore */ }
+            _wgcSession = null;
+            try { _wgcPool?.Dispose(); } catch { /* ignore */ }
+            _wgcPool = null;
+            _wgcItem = null;
+            _wgcBlitter?.Dispose();
+            _wgcBlitter = null;
+            try { _wgcDevice?.Dispose(); } catch { /* ignore */ }
+            _wgcDevice = null;
+            AppLog.Info("WGC capture session released.");
+        }
+    }
+
+    private void OnWgcFrameArrived(Direct3D11CaptureFramePool sender, object args)
+    {
+        if (!_running) return;
+        Direct3D11CaptureFrame? frame = null;
+        try
+        {
+            frame = sender.TryGetNextFrame();
+            if (frame is null) return;
+            var content = frame.ContentSize;
+            if (content.Width != Width || content.Height != Height)
+            {
+                FailWgc("The captured display changed size. Restart the stream.", null);
+                return;
+            }
+
+            var now = Stopwatch.GetTimestamp();
+            if (_lastAcceptedTimestamp != 0 && now - _lastAcceptedTimestamp < _minFrameIntervalTicks)
+            {
+                Interlocked.Increment(ref _framesDropped);
+                return;
+            }
+            _lastAcceptedTimestamp = now;
+
+            using var surface = frame.Surface;
+            var texture = WgcInterop.GetFrameTexture(surface);
+            ShaderResourceView? view = null;
+            try
+            {
+                view = new ShaderResourceView(_gpu.Device, texture);
+                lock (_copyLock)
+                {
+                    if (!_running || _frameCache is null || _wgcBlitter is null)
+                        return;
+                    lock (_gpu.Gate)
+                    {
+                        _gpu.ThrowIfDeviceRemoved();
+                        _wgcBlitter.Blit(view, _frameCache);
+                        _gpu.Context.Flush();
+                    }
+                }
+            }
+            catch
+            {
+                view?.Dispose();
+                texture.Dispose();
+                throw;
+            }
+
+            // The blit commands have been submitted. Release our frame reference now; WGC owns
+            // the underlying buffer until the next frame is acquired.
+            view.Dispose();
+            texture.Dispose();
+
+            RegisterFrame(now);
+        }
+        catch (Exception ex)
+        {
+            FailWgc("WGC frame processing failed.", ex);
+        }
+        finally
+        {
+            frame?.Dispose();
+        }
+    }
+
+    private void OnWgcItemClosed(GraphicsCaptureItem sender, object args)
+    {
+        if (_running) FailWgc("The captured display was disconnected or WGC capture was closed.", null);
+    }
+
+    private void FailWgc(string message, Exception? exception)
+    {
+        _running = false;
+        AppLog.Error(message, exception);
+        try { Error?.Invoke(this, new CaptureErrorEventArgs(message, exception, recoverable: true)); }
+        catch (Exception ex) { AppLog.Error("WGC error handler threw.", ex); }
+    }
     private DxgiResources? OpenDxgi(out PixelRect bounds, out string? fallbackReason)
     {
         bounds = _monitor.Bounds;
@@ -499,14 +667,15 @@ public sealed class CaptureService : IDisposable
         FrameReady?.Invoke(this, EventArgs.Empty);
     }
 
-    private void EnsureFrameCache(int width, int height, bool dynamic)
+    private void EnsureFrameCache(int width, int height, bool dynamic, bool renderTarget = false)
     {
         lock (_gpu.Gate)
         {
             if (_frameCache is not null &&
                 _frameCache.Description.Width == width &&
                 _frameCache.Description.Height == height &&
-                _frameCacheDynamic == dynamic)
+                _frameCacheDynamic == dynamic &&
+                _frameCacheRenderTarget == renderTarget)
                 return;
             _frameCache?.Dispose();
             _frameCache = new Texture2D(_gpu.Device, new Texture2DDescription
@@ -518,11 +687,12 @@ public sealed class CaptureService : IDisposable
                 Format = Format.B8G8R8A8_UNorm,
                 SampleDescription = new SampleDescription(1, 0),
                 Usage = dynamic ? ResourceUsage.Dynamic : ResourceUsage.Default,
-                BindFlags = BindFlags.ShaderResource,
+                BindFlags = BindFlags.ShaderResource | (renderTarget ? BindFlags.RenderTarget : BindFlags.None),
                 CpuAccessFlags = dynamic ? CpuAccessFlags.Write : CpuAccessFlags.None,
                 OptionFlags = ResourceOptionFlags.None
             });
             _frameCacheDynamic = dynamic;
+            _frameCacheRenderTarget = renderTarget;
         }
     }
 
@@ -655,6 +825,12 @@ public sealed class CaptureService : IDisposable
         public CaptureAccessLostException(string message, Exception inner) : base(message, inner) { }
     }
 }
+
+
+
+
+
+
 
 
 

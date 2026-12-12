@@ -155,8 +155,8 @@ BlurCast.App (WPF)
 └── Services: App composition root
 
 BlurCast.Core
-├── CaptureService        — DXGI Desktop Duplication + GDI fallback, capture-поток
-├── WgcCaptureService     — экспериментальная реализация Windows Graphics Capture
+├── CaptureService        — WGC + DXGI Desktop Duplication + GDI fallback
+├── GpuBlitter            — шейдерный blit WGC-кадра (обход TDR CopyResource)
 ├── BlurService           — Direct3D 11 GPU blur pipeline
 ├── GpuContext            — общий D3D11 device/context, multithread protection
 ├── PowerManager          — state machine, IDLE/PAUSED/ERROR, восстановление
@@ -169,8 +169,9 @@ BlurCast.Core
 
 ### Поток кадра
 
-1. Capture-поток забирает кадр (DXGI duplication или GDI BitBlt).
-2. Кадр один раз копируется/загружается в стабильную D3D11-текстуру.
+1. Capture-поток забирает кадр (WGC, DXGI duplication или GDI BitBlt).
+2. WGC-кадр отрисовывается шейдером в стабильную D3D11-текстуру; DXGI/GDI-кадр
+   копируется/загружается туда же.
 3. UI-таймер вызывает `PowerManager.RenderFrame()`:
    - downscale в half-res,
    - две итерации separable Gaussian blur,
@@ -192,29 +193,30 @@ GPU-ресурсов размытия; Stream Window показывает WPF-з
 | Параметр | Значение |
 |---|---|
 | Целевой FPS | 30 или 60 (настройка) |
-| Проверено | 2560×1440, GDI-путь, ~59–60 FPS |
+| Проверено | 2560×1440, WGC ~58 FPS в приложении; GDI ~59–60 FPS |
 | 4K | Поддерживается архитектурно; фактический FPS зависит от дисплея/драйвера |
 | GPU | Размытие целиком на GPU, CPU-чтение кадров в обычном режиме отсутствует |
 | Задержка | Один D3D11-копипасс + GPU-пайплайн; без очередей на диск/сеть |
 
 **Движки захвата:**
 
-- **Auto** (по умолчанию): если дисплей в SDR и DXGI Desktop Duplication доступен,
-  используется он. Если включён HDR/advanced color (DXGI отдаёт `R16G16B16A16_FLOAT`
-  или чёрный кадр), автоматически выбирается GDI-путь.
+- **Auto** (по умолчанию): Windows Graphics Capture. Если WGC недоступен, используется
+  DXGI Desktop Duplication; если дисплей HDR/advanced-color или DXGI отдаёт чёрные кадры,
+  автоматически выбирается GDI-путь.
+- **Windows Graphics Capture**: нативный WGC-поток кадров. Кадр отдаётся на GPU через
+  шейдерный blit (не `CopyResource`), после чего его обрабатывает blur-пайплайн.
+  WGC включает курсор по настройке.
 - **GDI compatibility**: BitBlt в DIB, затем загрузка в динамическую D3D11-текстуру.
   Работает на HDR-дисплеях, где Desktop Duplication отдаёт не SDR-кадр; размытие всё
   равно GPU. Курсор рисуется в кадр.
 - **DXGI Desktop Duplication**: минимальная задержка, полностью GPU-кадры, но не
   композитит системный курсор и не подходит для HDR/advanced-color на этом драйвере.
 
-**Ограничение Windows Graphics Capture:** реализация WGC находится в
-`src/BlurCast.Core/Capture/WgcCaptureService.cs` (создание item, free-threaded frame pool,
-получение D3D11-текстуры кадра). На тестовой конфигурации (Windows 11 26200,
-NVIDIA RTX 4070, HDR-дисплей) `CopyResource` из shared WGC-текстуры стабильно вызывал
-`DXGI_ERROR_DEVICE_HUNG` / TDR. Поэтому WGC-путь не включён по умолчанию и не предлагается
-в UI; приложение использует надёжную Direct3D-альтернативу (Desktop Duplication / GDI +
-GPU blur). Это осознанное ограничение, а не скрытая подмена.
+**WGC и NVIDIA/HDR:** на тестовой конфигурации (Windows 11 26200, NVIDIA RTX 4070,
+HDR-дисплей) прямое копирование shared WGC-текстуры через `CopyResource` вызывало
+`DXGI_ERROR_DEVICE_HUNG`/TDR. Обход: WGC-кадр не копируется, а отрисовывается
+full-screen-шейдером в промежуточную GPU-текстуру. После этого WGC стабильно работает
+и является основным путём; fallback на DXGI/GDI остаётся для совместимости.
 
 ---
 
@@ -282,8 +284,9 @@ GPU blur). Это осознанное ограничение, а не скры�
    захвата монитора, оставив его доступным Discord. Control Panel исключён; Stream Window
    автоматически паркуется на другой монитор. На одном мониторе возможно рекурсивное
    отражение окна — предупреждение выводится.
-3. **WGC** на тестовой NVIDIA/HDR-конфигурации вызывает TDR при копировании shared-кадра;
-   используется Direct3D Desktop Duplication/GDI. WGC-код оставлен как экспериментальный.
+3. **WGC:** на тестовой NVIDIA/HDR-конфигурации `CopyResource` shared-кадра вызывал TDR,
+   поэтому WGC-кадр обрабатывается шейдерным blit. Это основной путь; fallback DXGI/GDI
+   остаётся для совместимости и HDR-случаев.
 4. DXGI Desktop Duplication не включает системный курсор; на GDI-пути курсор рисуется.
 5. При HDR-дисплее выбран GDI-путь: кадр SDR, как в обычном скриншоте; цветовой
    HDR-тонмаппинг не выполняется.
@@ -333,4 +336,6 @@ dist/
 
 Проект создан как локальный инструмент приватной демонстрации экрана. Сторонние
 библиотеки: SharpDX 4.2 (MIT), WPF/.NET 8. Данные экрана не передаются третьим лицам.
+
+
 
