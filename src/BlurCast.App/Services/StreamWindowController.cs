@@ -20,6 +20,7 @@ public sealed class StreamWindowController : IDisposable
     private readonly System.Windows.Threading.DispatcherTimer _parkTimer;
     private Views.StreamWindow? _window;
     private bool _disposed;
+    private long _primeUntilTicks;
 
     public StreamWindowController(PowerManager power, SettingsService settings)
     {
@@ -34,6 +35,30 @@ public sealed class StreamWindowController : IDisposable
             if (_window is { IsVisible: true } window) ParkAtScreenEdge(window);
         };
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        _power.OutputReady += OnOutputReady;
+    }
+
+    private void OnOutputReady(object? sender, OutputInfo output)
+    {
+        if (_window is null) return;
+        // Always create/start the prime timer on the WPF dispatcher; OutputReady can be raised
+        // from a worker thread, where a DispatcherTimer would never tick.
+        _window.Dispatcher.InvokeAsync(() =>
+        {
+            if (_window is null) return;
+            _primeUntilTicks = Environment.TickCount64 + 16;
+            ParkAtScreenEdge(_window);
+            var timer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render)
+            {
+                Interval = TimeSpan.FromMilliseconds(24)
+            };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                if (_window is not null) ParkAtScreenEdge(_window);
+            };
+            timer.Start();
+        });
     }
 
     public bool IsVisible => _window?.IsVisible == true;
@@ -73,7 +98,7 @@ public sealed class StreamWindowController : IDisposable
         _window.Dispatcher.BeginInvoke(() => ParkAtScreenEdge(_window));
     }
 
-    private static void ParkAtScreenEdge(Window window)
+    private void ParkAtScreenEdge(Window window)
     {
         if (!window.IsVisible) return;
         var hwnd = new WindowInteropHelper(window).Handle;
@@ -83,8 +108,15 @@ public sealed class StreamWindowController : IDisposable
         // MonitorService bounds are in different DPI spaces; mixing them placed the window
         // inside the second monitor. GetSystemMetrics returns physical pixels for this
         // PerMonitorV2 process, and SetWindowPos expects physical pixels.
-        var x = NativeMethods.GetSystemMetrics(NativeMethods.SM_XVIRTUALSCREEN) +
-                NativeMethods.GetSystemMetrics(NativeMethods.SM_CXVIRTUALSCREEN) - 2;
+        //
+        // WGC/DWM does not build a usable surface for a window that is parked almost entirely
+        // outside the desktop (Discord would receive black frames). One short frame with a
+        // 100px strip visible primes the compositor; immediately afterwards only the 2px
+        // sliver remains. The 24ms prime is effectively imperceptible but essential.
+        var prime = Environment.TickCount64 < _primeUntilTicks;
+        var right = NativeMethods.GetSystemMetrics(NativeMethods.SM_XVIRTUALSCREEN) +
+                    NativeMethods.GetSystemMetrics(NativeMethods.SM_CXVIRTUALSCREEN);
+        var x = prime ? right - 100 : right - 2;
         var y = NativeMethods.GetSystemMetrics(NativeMethods.SM_YVIRTUALSCREEN);
         NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0,
             NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
@@ -97,6 +129,7 @@ public sealed class StreamWindowController : IDisposable
         _disposed = true;
         _parkTimer.Stop();
         try { SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged; } catch { /* ignore */ }
+        try { _power.OutputReady -= OnOutputReady; } catch { /* ignore */ }
         if (_window is not null)
         {
             _window.Loaded -= OnWindowLoaded;
@@ -105,5 +138,14 @@ public sealed class StreamWindowController : IDisposable
         }
     }
 }
+
+
+
+
+
+
+
+
+
 
 
